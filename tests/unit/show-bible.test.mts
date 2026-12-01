@@ -13,11 +13,14 @@ import {
   CTA_LINE,
   FORMAT_SPEC,
   MIN_LINES,
+  SHARE_CTA,
+  SHARE_CTA_EXAMPLE,
   SHOW_DIRECTION,
   SHOW_SCHEMA,
   betterAttempt,
   dropProp,
   episodePropName,
+  isCtaLine,
   mapPropSlugs,
   parsePropSpecs,
   showBibleProblems,
@@ -42,7 +45,7 @@ function draft(n: number, extra: (i: number) => Partial<DraftLine> = () => ({}))
       beat: i === 0 ? "hook" : last ? "button" : i === 7 ? "insight" : "escalation",
       speaker: last ? "ocu" : uco ? "uco" : "ocu",
       // three rapid-fire interjections (3-7 words) between the 8-word lines
-      text: last ? "Follow @uco.ocu biar nggak ketipu lagi!" : [2, 5, 12].includes(i) ? "Hah, serius lo?!" : `Baris ${i + 1}, gue bilang skincare mahal itu perlu banget.`,
+      text: last ? "Follow @uco.ocu biar nggak ketipu lagi!" : [2, 5, 8, 12].includes(i) ? "Hah, serius lo?!" : `Baris ${i + 1}, gue bilang skincare mahal itu perlu banget.`,
       subtitle: `Line ${i + 1}`,
       pose: last ? "cta" : i === 9 ? "thought" : uco ? "triumphant" : "deadpan",
       shot: uco ? "solo-uco" : "solo-ocu",
@@ -57,25 +60,32 @@ function draft(n: number, extra: (i: number) => Partial<DraftLine> = () => ({}))
   });
 }
 const clean = (lines: DraftLine[], fresh: string[] = []) => withCta(sanitizeScript({ lines }, { fresh, bank: BANK }, "x", 1).lines);
+/** A comedy debate of n lines with its one receipt (a takeover stat card) on line 6. */
+const debate = (n: number) => draft(n, (i) => (i === 5 ? { layout: "takeover", statCard: "900 RIBU | SEBULAN BUAT SERUM" } : {}));
 
-test("Show Bible lengths: every format 13-15 lines (55-68 s), Koran Kinetik with 3-4 takeovers; never under 12", () => {
-  for (const f of Object.values(FORMAT_SPEC)) assert.deepEqual([f.lines, f.seconds], [[13, 15], "55-68"]);
-  assert.deepEqual(FORMAT_SPEC.koran_kinetik.takeovers, [3, 4]);
-  assert.equal(MIN_LINES, 12);
-  assert.deepEqual(showBibleProblems(clean(draft(15)), "comedy_debate"), [], "a full debate passes");
+test("Show Bible lengths: Comedy Debate 10-12 lines (38-46 s), Koran Kinetik 12-14 (48-60 s) with 2-3 takeovers; never under 10", () => {
+  assert.deepEqual([FORMAT_SPEC.comedy_debate.lines, FORMAT_SPEC.comedy_debate.seconds, FORMAT_SPEC.comedy_debate.takeovers], [[10, 12], "38-46", [1, 2]]);
+  assert.deepEqual([FORMAT_SPEC.koran_kinetik.lines, FORMAT_SPEC.koran_kinetik.seconds, FORMAT_SPEC.koran_kinetik.takeovers], [[12, 14], "48-60", [2, 3]]);
+  assert.deepEqual(FORMAT_SPEC.affiliate.lines, [13, 15], "the Affiliate Debate keeps its length");
+  assert.equal(MIN_LINES, 10);
+  assert.deepEqual(showBibleProblems(clean(debate(11)), "comedy_debate"), [], "an 11-line debate with one receipt passes");
   // the 9-line "Skincare Mahal Investasi Wajah" kind of draft is rejected
-  assert.match(showBibleProblems(clean(draft(9)), "comedy_debate").join("; "), /only 9 lines \(needs 13-15\)/);
-  // the 17-line, 82 s "100 lamaran" kind of draft is too long
-  assert.match(showBibleProblems(clean(draft(17)), "comedy_debate").join("; "), /17 lines \(max 15, about 55-68 s\)/);
-  // Koran Kinetik without takeovers is rejected; with 3 it passes
-  const k = draft(14, (i) => (i === 0 ? { pose: "angry" } : {}));
-  assert.match(showBibleProblems(clean(k), "koran_kinetik").join("; "), /0 takeover stat card\(s\) \(needs 3-4\)/);
-  const k3 = draft(14, (i) => ([3, 8, 12].includes(i) ? { layout: "takeover", statCard: "900 RIBU | SEBULAN BUAT SERUM" } : {}));
-  assert.deepEqual(showBibleProblems(clean(k3), "koran_kinetik"), []);
+  assert.match(showBibleProblems(clean(debate(9)), "comedy_debate").join("; "), /only 9 lines \(needs 10-12\)/);
+  // a 13-line debate is now too long for the 38-46 s cut
+  assert.match(showBibleProblems(clean(debate(13)), "comedy_debate").join("; "), /13 lines \(max 12, about 38-46 s\)/);
+  // a debate needs its receipt: ONE insight on a takeover stat card
+  assert.match(showBibleProblems(clean(draft(11)), "comedy_debate").join("; "), /0 takeover stat card\(s\) \(needs 1-2\)/);
+  // Koran Kinetik without takeovers is rejected; with 2 spaced ones it passes; 15 lines is too long
+  const k = draft(13, (i) => (i === 0 ? { pose: "angry" } : {}));
+  assert.match(showBibleProblems(clean(k), "koran_kinetik").join("; "), /0 takeover stat card\(s\) \(needs 2-3\)/);
+  const k2 = (n: number) => draft(n, (i) => ([3, 8].includes(i) ? { layout: "takeover", statCard: "900 RIBU | SEBULAN BUAT SERUM" } : {}));
+  assert.deepEqual(showBibleProblems(clean(k2(13)), "koran_kinetik"), []);
+  assert.match(showBibleProblems(clean(k2(15)), "koran_kinetik").join("; "), /15 lines \(max 14, about 48-60 s\)/);
+  assert.match(showBibleProblems(clean(k2(11)), "koran_kinetik").join("; "), /only 11 lines \(needs 12-14\)/);
 });
 
-test("Show Bible content checks: thought twist, explainer card, callouts, SFX, the outro CTA", () => {
-  const flat = draft(15, (i) => ({ pose: i === 14 ? "cta" : "triumphant", callout: "", sfx: [], explainerCard: "none" }));
+test("Show Bible content checks: thought twist, explainer card, callouts, SFX, the share-first outro CTA", () => {
+  const flat = draft(11, (i) => ({ pose: i === 10 ? "cta" : "triumphant", callout: "", sfx: [], explainerCard: "none" }));
   const problems = showBibleProblems(clean(flat), "comedy_debate").join("; ");
   assert.match(problems, /0 thought line\(s\)/);
   assert.match(problems, /no explainerCard/);
@@ -84,14 +94,25 @@ test("Show Bible content checks: thought twist, explainer card, callouts, SFX, t
   assert.doesNotMatch(problems, /callout/);
   for (let i = 1; i < flatLines.length; i++) assert.ok(flatLines[i - 1].kinetic_text || flatLines[i].kinetic_text || flatLines[i].layout === "takeover" || flatLines[i - 1].layout === "takeover", `lines ${i}-${i + 1}`);
   assert.doesNotMatch(problems, /SFX/, "SFX are automatic now (takeover stamp, new-prop pop): a draft needs none");
-  // no CTA at the end: the outro line is appended (spoken), and the direction gives the animated FOLLOW @UCO.OCU
-  const noCta = draft(14).slice(0, 13);
+  // no CTA at the end: the share-first outro line is appended (spoken), and the direction gives the animated FOLLOW @UCO.OCU
+  const noCta = debate(11).slice(0, 10);
   const withOutro = clean(noCta);
-  assert.equal(withOutro.length, 14);
+  assert.equal(withOutro.length, 11);
   assert.deepEqual(withOutro.at(-1), CTA_LINE);
+  assert.match(CTA_LINE.text, SHARE_CTA, "send it to a friend first");
+  assert.match(CTA_LINE.text, /follow Uco dan Ocu/);
+  assert.doesNotMatch(CTA_LINE.text, /(^|[^\p{L}])(cu|co)([^\p{L}]|$)/iu, "never Cu / Co");
+  assert.ok(isCtaLine(CTA_LINE) && isCtaLine({ ...CTA_LINE, emotion: "deadpan" }), "the spoken 'follow Uco dan Ocu' is the outro");
   assert.equal(SHOW_DIRECTION.split("\n")[0], "CTA: FOLLOW @UCO.OCU");
   assert.equal(parseDirection(SHOW_DIRECTION).ctaText, "FOLLOW @UCO.OCU");
-  assert.equal(ttsText(CTA_LINE.text), "Follow U-co Ocu biar nggak ketipu lagi!", "the handle is spoken as a name");
+  assert.equal(ttsText(CTA_LINE.text), "Kirim ke temen lo yang masih percaya ini, terus follow U-co dan Ocu!", "Uco is spoken as a name");
+  // the prompt asks for the share-first CTA, except the Affiliate Debate (its basket CTA)
+  const prompt = showBiblePrompt({ format: "comedy_debate", label: "Comedy Debate", brief: "b", seed: "s", bankProps: "" });
+  assert.ok(prompt.includes(SHARE_CTA_EXAMPLE));
+  assert.match(prompt, /MAKSIMAL 4 kata/);
+  assert.match(prompt, /BLUEPRINT 5 TAHAP/);
+  const aff = showBiblePrompt({ format: "affiliate", label: "Affiliate Debate", brief: "b", seed: "s", bankProps: "" });
+  assert.ok(!aff.includes(SHARE_CTA_EXAMPLE));
 });
 
 test("visual direction is populated on every line: pose, shot, callouts, SFX, stat cards, explainer cards", () => {
@@ -113,22 +134,23 @@ test("visual direction is populated on every line: pose, shot, callouts, SFX, st
 
 test("a short script is retried once with the problems spelled out; the better attempt wins", () => {
   const short = { lines: clean(draft(9)), problems: ["only 9 lines (needs 14-16)"] };
-  const full = { lines: clean(draft(15)), problems: [] as string[] };
+  const full = { lines: clean(debate(11)), problems: [] as string[] };
   assert.equal(betterAttempt(short, full), full);
   assert.equal(betterAttempt(full, short), full, "a passing attempt is never replaced");
-  const longerFlawed = { lines: clean(draft(13)), problems: ["only 13 lines"] };
+  const longerFlawed = { lines: clean(draft(10)), problems: ["0 takeover stat card(s)"] };
   assert.equal(betterAttempt(short, longerFlawed), longerFlawed, "more lines beat fewer");
   const prompt = showBiblePrompt({ format: "comedy_debate", label: "Comedy Debate", brief: "b", seed: "Skincare mahal", bankProps: "", strict: ["only 9 lines (needs 14-16)"] });
   assert.match(prompt, /PERCOBAAN SEBELUMNYA DITOLAK karena: only 9 lines \(needs 14-16\)/);
-  assert.match(prompt, /13-15 baris termasuk outro CTA \(sekitar 55-68 detik\)/);
+  assert.match(prompt, /10-12 baris termasuk outro CTA \(sekitar 38-46 detik\), targetkan 11 baris/);
   assert.match(prompt, /lo\/gue/);
   assert.match(prompt, /wajib demi investasi masa depan wajah" = salah/);
   assert.match(prompt, /FOLLOW|follow @UCO\.OCU|@UCO\.OCU/i);
-  // the server: two attempts at most, under 12 lines after both fails the slot, the problems go to the retry
+  // the server: two attempts at most, under the format's minimum after both fails the slot, the problems go to the retry
   const src = fs.readFileSync(path.join(ROOT, "src/lib/scheduler-server.ts"), "utf8");
   assert.match(src, /for \(const strict of \[false, true\]\) \{\s*if \(strict && best && !best\.problems\.length\) break;/);
   assert.match(src, /await write\(strict \? \(prev\?\.problems \?\? \[/);
-  assert.match(src, /if \(best\.lines\.length < MIN_LINES\) throw new Error\(`Gemini wrote only/);
+  assert.match(src, /const formatMin = lineRange\(format\)\[0\];/, "the floor is the format's own minimum (Comedy Debate 10, Koran Kinetik 12)");
+  assert.match(src, /if \(best\.lines\.length < formatMin\) throw new Error\(`Gemini wrote only/);
   assert.match(src, /\$\{showDirection\(r\.visual_style\)\}, true, now\(\)\)/, "every scheduled script carries the FOLLOW @UCO.OCU outro (and BGM, pacing)");
 });
 

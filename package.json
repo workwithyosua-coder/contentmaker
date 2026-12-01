@@ -14,7 +14,8 @@
     "test:integration": "for f in tests/integration/*.test.mts; do echo \"== $f\"; tsx --conditions=react-server --tsconfig tsconfig.json \"$f\" || exit 1; done",
     "prebuild": "tsx scripts/asset-manifest.mts",
     "assets": "tsx scripts/asset-manifest.mts",
-    "storage:migrate-r2": "tsx --env-file-if-exists=.env.local scripts/migrate-supabase-to-r2.ts"
+    "storage:migrate-r2": "tsx --env-file-if-exists=.env.local scripts/migrate-supabase-to-r2.ts",
+    "schedule:rework-today": "tsx --env-file-if-exists=.env.local scripts/rework-schedule.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",

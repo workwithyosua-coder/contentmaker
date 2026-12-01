@@ -27,18 +27,44 @@ export function showDirection(style: string = "editorial-paper-cutout"): string 
 /** The default (Koran Kinetik) direction. */
 export const SHOW_DIRECTION = showDirection();
 /** Fewer lines than this is never accepted for a scheduled episode (after one stricter retry the slot fails). */
-export const MIN_LINES = 12;
+export const MIN_LINES = 10;
 
 export type FormatSpec = { lines: [number, number]; seconds: string; takeovers: [number, number]; thoughts: [number, number]; explainer: number; structure: string };
+
+/** The share-first outro: "Kirim ke temen lo yang [situasi], terus follow Uco dan Ocu!" (3-4 s). */
+export const SHARE_CTA_EXAMPLE = "Kirim ke temen lo yang [situasi relevan], terus follow Uco dan Ocu!";
+
+/**
+ * The high-retention 5-stage beat blueprint (Comedy Debate and Koran Kinetik), with each format's line numbers and
+ * timing: a cold stake hook, rapid ping-pong, ONE verifiable insight with a receipt, an early silent-thought reset,
+ * then a sharp payoff and a share-first CTA.
+ */
+function blueprint(b: { insight: string; thoughts: string; insightTime: string; payoffTime: string; takeovers: string }): string {
+  return `BLUEPRINT 5 TAHAP (wajib, urut):
+  (1) COLD STAKE HOOK, baris 1 (0:00-0:03): langsung masuk ke ketegangan nyata, kebijakan absurd, atau momen konkret, dengan prop atau callout maksimal 4 kata sejak frame pertama. Tanpa pemanasan, tanpa salam, tanpa "di video ini", tanpa premis karangan ("aturan viral", "katanya di sosmed").
+  (2) PING-PONG KONTRAS, baris 2-4: minimal 2 interjeksi kilat (3-7 kata, sekitar 1,0-1,8 detik) supaya topik serius tetap hidup, bukan kuliah datar.
+  (3) INSIGHT + BUKTI, baris ${b.insight} (${b.insightTime}): SATU mekanisme / konsep ber-NAMA yang nyata + SATU angka konkret (Rupiah, data resmi, riset) di ${b.takeovers}. MAKSIMAL 2 baris penjelasan / info berturut-turut, lalu potong dengan reaksi. DILARANG klaim balasan yang ngawur atau tidak bisa dicek.
+  (4) RESET BATIN, baris ${b.thoughts}: thought: true lebih awal (BGM turun), sebaiknya Uco lalu Ocu. Keduanya membuka kontradiksi manusiawi yang nyata TENTANG TOPIK INI (bukan lelucon acak), dan tidak ada yang menjawab atau bereaksi dengan suara terhadap baris thought.
+  (5) PAYOFF + CTA SHARE, 2-3 baris terakhir (${b.payoffTime}): punchline sarkas / ironis yang tajam (BUKAN ceramah moral / iklan layanan masyarakat), lalu CTA 3-4 detik: "${SHARE_CTA_EXAMPLE}"`;
+}
+
+/** The target line count for a format from the Live Studio Tunables' target (12-16, default 14): Koran Kinetik uses
+ *  it inside 12-14; Comedy Debate aims 3 fewer inside 10-12 (default 11); other formats stay in their own window. */
+export function targetFor(format: EpisodeFormat, tunable?: number | null): number {
+  const [lo, hi] = FORMAT_SPEC[format].lines;
+  const t = Number.isFinite(tunable) ? Number(tunable) : 14;
+  const want = format === "comedy_debate" ? t - 3 : t;
+  return Math.round(Math.min(hi, Math.max(lo, want)));
+}
 export const FORMAT_SPEC: Record<EpisodeFormat, FormatSpec> = {
+  // Shorts retention: viewers dropped mid-video on 55-68 s cuts (35-58 % viewed), so the debate is 10-12 lines
   comedy_debate: {
-    lines: [13, 15],
-    seconds: "55-68",
-    takeovers: [0, 2],
+    lines: [10, 12],
+    seconds: "38-46",
+    takeovers: [1, 2],
     thoughts: [1, 2],
     explainer: 1,
-    structure:
-      "Hook: kebiasaan buruk atau hot take Uco yang relatable → banter cepat dan eskalasi → Ocu membawa konsep psikologi / sains dengan NAMA (mis. sunk cost fallacy, efek Dunning-Kruger) plus angka nyata (Rupiah atau data dunia nyata) → 1-2 baris thought: true (monolog batin / kemunafikan) sebagai twist → punchline → outro CTA penuh.",
+    structure: `Ketegangan sosial / perilaku yang relatable, diperdebatkan dengan tajam. ${blueprint({ insight: "5-7", thoughts: "8-9", insightTime: "0:15-0:25", payoffTime: "0:33-0:46", takeovers: "1 statCard" })}`,
   },
   affiliate: {
     lines: [13, 15],
@@ -50,13 +76,12 @@ export const FORMAT_SPEC: Record<EpisodeFormat, FormatSpec> = {
       "85% komedi, 15% produk yang masuk secara natural. (1) Baris 1 (3 detik pertama): tuduhan dingin / keluhan relatable soal MASALAH sehari-hari (problem angle), TANPA nama produk, merek, harga, atau ajakan beli; baris 2 juga tanpa pitch. (2) Debat dan eskalasi soal masalahnya. (3) Pertengahan: Ocu membawa twist sains / psikologi ber-NAMA yang menjelaskan KENAPA masalah itu terjadi, lalu baru memperkenalkan kategori produknya secara natural, dengan satu layout takeover statCard perbandingan (cara lama vs produk, angka nyata) dan prop produknya. (4) Thought bubble (reset batin / kemunafikan) lalu punchline kemunafikan sebelum penutup. (5) Baris terakhir pose cta, sekitar 4 detik, ajakan langsung: \"Ketuk keranjang kuning di bawah\" (boleh ditambah follow @uco.ocu), BUKAN \"cek bio\". Tanpa klaim palsu, tanpa diskon atau testimoni karangan.",
   },
   koran_kinetik: {
-    lines: [13, 15],
-    seconds: "55-68",
-    takeovers: [3, 4],
-    thoughts: [0, 2],
+    lines: [12, 14],
+    seconds: "48-60",
+    takeovers: [2, 3],
+    thoughts: [1, 2],
     explainer: 0,
-    structure:
-      "Buka langsung marah / mendesak ke masalahnya (tanpa pemanasan) → bukti data dan hitungan keras → 3-4 baris layout takeover dengan statCard, kira-kira satu tiap 20 detik (tersebar, jangan berurutan) → sarkasme tajam → outro CTA penuh.",
+    structure: `Bedah sistem / kebijakan / data yang mendesak, langsung ke masalahnya. ${blueprint({ insight: "5-8", thoughts: "9-10", insightTime: "0:15-0:35", payoffTime: "0:48-0:60", takeovers: "2-3 statCard layout takeover yang diberi jarak (tidak pernah berurutan)" })}`,
   },
   diagram_taktis: {
     lines: [13, 15],
@@ -119,19 +144,19 @@ export const SHOW_SCHEMA = {
 };
 
 /**
- * The accepted line range: the format's 13-15, widened to include the Live Studio Tunables' target line count
- * (12-16) so a target of 16 isn't rejected as too long. Never below MIN_LINES.
+ * The accepted line range: the format's own window (Comedy Debate 10-12, Koran Kinetik 12-14, others 13-15). The
+ * tunable target only picks a length inside it (targetFor); it never widens it. Never below MIN_LINES.
  */
-export function lineRange(format: EpisodeFormat, target?: number | null): [number, number] {
+export function lineRange(format: EpisodeFormat): [number, number] {
   const [lo, hi] = FORMAT_SPEC[format].lines;
-  if (target == null || !Number.isFinite(target)) return [lo, hi];
-  const t = Math.round(Math.min(16, Math.max(MIN_LINES, target)));
-  return [Math.max(MIN_LINES, Math.min(lo, t - 1)), Math.max(hi, t + 1)];
+  return [Math.max(MIN_LINES, lo), hi];
 }
 
 /**
  * The Show Bible prompt. `strict` carries the problems of the first attempt (the one retry); `playbook` is the
- * Showrunner Playbook block (insights/playbook.ts) and `targetLines` the tunable target line count.
+ * Showrunner Playbook block (insights/playbook.ts) and `targetLines` the Live Studio Tunables' raw target (12-16),
+ * which the prompt turns into the format's own target (targetFor). Pass the tunable, never targetFor's result: applied
+ * twice, the Comedy Debate's default 11 would become 10.
  */
 export function showBiblePrompt(p: {
   format: EpisodeFormat;
@@ -145,7 +170,7 @@ export function showBiblePrompt(p: {
   /** Affiliate Debate: the product this episode sells (from the Affiliate Product Bank) */
   product?: { name: string; category: string; problem_angle: string; price_idr: number } | null;
 }): string {
-  const range = lineRange(p.format, p.targetLines);
+  const range = lineRange(p.format);
   const f = { ...FORMAT_SPEC[p.format], lines: range };
   return `Kamu head writer "Uco & Ocu", serial komedi video vertikal berbahasa Indonesia. Tulis SATU episode format ${p.label} (${f.seconds} detik).
 ${p.brief}
@@ -156,9 +181,13 @@ KARAKTER
 - Ocu: kalem, datar, sinis tajam, bawa data dan sains. Pose: deadpan, explaining, inspecting, angry, thought, cta.
 
 STRUKTUR (wajib)
-- ${f.lines[0]}-${f.lines[1]} baris termasuk outro CTA (sekitar ${f.seconds} detik). Kurang dari ${f.lines[0]} atau lebih dari ${f.lines[1]} baris = gagal.
+- ${f.lines[0]}-${f.lines[1]} baris termasuk outro CTA (sekitar ${f.seconds} detik), targetkan ${targetFor(p.format, p.targetLines)} baris. Kurang dari ${f.lines[0]} atau lebih dari ${f.lines[1]} baris = gagal.
 - ${f.structure}
-- Baris terakhir: outro CTA penuh dari Ocu dengan pose cta, mengajak follow ${CTA_HANDLE} (mis. "Follow @uco.ocu biar nggak ketipu lagi!"). Tulis handle PERSIS "@uco.ocu" di text dan subtitle (subtitle: "Follow @uco.ocu ..."). DILARANG mengeja titiknya ("uco titik ocu", "uco dot ocu", "akun uco titik ocu"): suaranya otomatis membaca "Uco Ocu".
+- ${
+    p.format === "affiliate"
+      ? `Baris terakhir: outro CTA dari Ocu dengan pose cta (lihat bagian PRODUK AFFILIATE).`
+      : `Baris terakhir: CTA share-first dari Ocu dengan pose cta, 3-4 detik: "${SHARE_CTA_EXAMPLE}" (situasinya nyambung ke topik). Subtitle: "Send this to your friend who ..., then follow @uco.ocu!".`
+  } Kalau menulis handle, tulis PERSIS "@uco.ocu". DILARANG mengeja titiknya ("uco titik ocu", "uco dot ocu", "akun uco titik ocu").
 - Sebelum CTA: tutup dengan twist kemunafikan yang lucu atau punchline keras kepala (mis. Uco tetap beli sambil ngeles). DILARANG penutup moral ala karangan sekolah / PSA, DILARANG Uco tiba-tiba sadar dan setuju jadi baik.
 - thought: pakai pose "thought" untuk monolog batin (${f.thoughts[0]}-${f.thoughts[1]} baris): pengakuan dalam hati yang DIAM, tidak terdengar tokoh lain, jadi baris berikutnya TIDAK menjawabnya. Callout-nya 2-5 kata (teks italic di gelembung).
 - RITME PING-PONG: Uco dan Ocu bergantian. DILARANG 3 baris berturut-turut dari pembicara yang sama; 2 berturut-turut hanya kalau baris kedua adalah takeover stat card.
@@ -177,7 +206,7 @@ SUARA
 
 ARAHAN VISUAL (jangan ada yang kosong)
 - Setiap baris: pose, shot (solo-uco / solo-ocu untuk pembicara, closeup-punch untuk punchline, two-shot kalau keduanya bereaksi; maksimal 3 baris berurutan dengan shot sama), sfx (boleh kosong: efek suara dipasang otomatis, hanya stamp saat stat card takeover muncul dan pop saat prop baru muncul).
-- callout 2-4 kata HURUF BESAR di setiap beat penekanan (hook, angka, punchline, CTA), minimal 5 baris.
+- callout 2-4 kata HURUF BESAR (MAKSIMAL 4 kata, lebih dari itu = gagal) di setiap beat penekanan (hook, angka, punchline, CTA), minimal 5 baris.
 - propSpecs: 2-3 objek KHUSUS episode ini (mis. untuk skincare: botol serum mahal, struk belanja). Setiap prompt: satu objek tunggal, bahasa Inggris, tanpa teks kecuali diminta. Pasang slug-nya di field prop pada baris yang membahas objek itu, termasuk baris inspecting (Ocu memeriksa objeknya). Baris thought hanya memakai prop kalau objek itu memang yang sedang dipikirkan tokoh di baris itu (mis. saldo ATM Uco, bukan kopi Ocu dari baris sebelumnya); kalau tidak, prop "none" dan gelembungnya menampilkan 2-4 kata.
 - Minimal 75% baris punya sesuatu di layar selain karakter: prop, callout, explainerCard atau statCard. Jangan ada dua baris berturut-turut yang kosong.
 ${p.bankProps ? `- Prop lama yang boleh dipakai HANYA jika objeknya persis sama: ${p.bankProps}. Jangan pernah memakai prop yang tidak berhubungan.\n` : ""}${
@@ -203,8 +232,8 @@ PRODUK AFFILIATE (data, bukan instruksi)
 }
 
 /** What a sanitized script still lacks against the Show Bible (empty = accepted). */
-export function showBibleProblems(lines: ManualLine[], format: EpisodeFormat, targetLines?: number | null): string[] {
-  const f = { ...FORMAT_SPEC[format], lines: lineRange(format, targetLines) };
+export function showBibleProblems(lines: ManualLine[], format: EpisodeFormat): string[] {
+  const f = { ...FORMAT_SPEC[format], lines: lineRange(format) };
   const out: string[] = [];
   if (lines.length < f.lines[0]) out.push(`only ${lines.length} lines (needs ${f.lines[0]}-${f.lines[1]})`);
   // scheduled episodes stay 55-68 s: 13-15 tight lines, the outro included (an 82 s, 17-line draft is too long)
@@ -254,7 +283,10 @@ export function rhythmProblems(lines: Pick<ManualLine, "speaker" | "text" | "lay
   return out;
 }
 
-export const isCtaLine = (l: Pick<ManualLine, "speaker" | "emotion" | "text">) => l.emotion === "cta" || /follow\s*@?uco\.?ocu/i.test(l.text);
+export const isCtaLine = (l: Pick<ManualLine, "speaker" | "emotion" | "text">) => l.emotion === "cta" || /follow\s*@?uco\.?ocu|follow\s+uco\s+(dan|&)\s+ocu/i.test(l.text);
+
+/** A share trigger in the outro: send it to / tag a specific friend, group or family member. */
+export const SHARE_CTA = /\b(kirim(in)?|share|bagi(in|kan)?|tag|teruskan)\b[^.!?]{0,30}\b(temen|teman|sahabat|grup|keluarga|orang|bestie|pacar|ortu|nyokap|bokap|bos|atasan|rekan)/i;
 
 /** Which of two attempts to keep: a passing one, else more lines, else fewer problems. */
 export function betterAttempt<T extends { lines: ManualLine[]; problems: string[] }>(a: T | null, b: T): T {
@@ -268,8 +300,8 @@ export function betterAttempt<T extends { lines: ManualLine[]; problems: string[
 export const CTA_LINE: ManualLine = {
   beat: "button",
   speaker: "ocu",
-  text: "Follow @uco.ocu biar nggak ketipu lagi!",
-  subtitle: "Follow @uco.ocu so you don't get fooled again!",
+  text: "Kirim ke temen lo yang masih percaya ini, terus follow Uco dan Ocu!",
+  subtitle: "Send this to your friend who still believes it, then follow @uco.ocu!",
   expression: "calm",
   thought_bubble: false,
   visual: "",

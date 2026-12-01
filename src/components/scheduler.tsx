@@ -37,6 +37,7 @@ import {
   type QueueStatus,
   type ScheduleRule,
 } from "@/lib/scheduler";
+import { PILLARS } from "@/lib/topics";
 
 // The Schedule page's controls: the rule editor, the upcoming queue and the Prop Bank tags. Plain forms, no AI.
 
@@ -317,11 +318,12 @@ export function RuleEditor({
           maxLength={300}
           value={r.topic_hint ?? ""}
           onChange={(e) => set("topic_hint", e.target.value || null)}
-          placeholder="e.g. money habits of first-jobbers, food myths"
+          placeholder="e.g. first-jobber money traps, health myths parents share"
         />
         <span className="mt-1 block text-xs text-muted">
-          Gemini suggests topics for slots without one. Your own topics in the
-          queue always win.
+          Gemini rotates through 8 topic pillars (career, economy, tech, health, environment, society, consumer
+          tricks, civic rights) and never repeats a subject from the last 10 episodes. This direction is used at most
+          once per subject, not on every slot. Your own topics in the queue always win.
         </span>
       </label>
 
@@ -532,6 +534,12 @@ function SlotProductPicker({ slot, products, save }: { slot: SlotView; products:
   );
 }
 
+/** "Karier, kerja & pendidikan" for a stored "gemini:career" / "bank:career" source, else null. */
+const pillarLabel = (source: string | null | undefined) => {
+  const id = /^(?:gemini|bank):([a-z]+)$/.exec(source ?? "")?.[1];
+  return PILLARS.find((p) => p.id === id)?.label ?? null;
+};
+
 function SlotRow({
   slot: s,
   canRun,
@@ -615,8 +623,12 @@ function SlotRow({
               </span>
             ))
           )}
-          {s.topic && s.topicSource === "gemini" && !s.episodeTitle && (
-            <span className="text-xs text-muted"> (Gemini)</span>
+          {s.topic && !s.episodeTitle && /^(gemini|bank)(:|$)/.test(s.topicSource ?? "") && (
+            <span className="text-xs text-muted">
+              {" "}
+              ({/^bank/.test(s.topicSource ?? "") ? "topic bank" : "Gemini"}
+              {pillarLabel(s.topicSource) ? `, ${pillarLabel(s.topicSource)}` : ""})
+            </span>
           )}
         </p>
       )}

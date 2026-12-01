@@ -14,7 +14,7 @@ import { qaProblems, runQaGate, type QaLine } from "../../src/lib/insights/qa-ga
 import { applyOverrides, ttsText } from "../../src/lib/voice/phonetic.ts";
 import { geminiSpeech } from "../../src/lib/voice/acting.ts";
 import { edgeJobs } from "../../src/lib/voice/edge.ts";
-import { lineRange, showBibleProblems, showBiblePrompt } from "../../src/lib/showBible.ts";
+import { lineRange, showBibleProblems, showBiblePrompt, targetFor } from "../../src/lib/showBible.ts";
 import { renderManifest, renderTunables } from "../../src/lib/render-manifest.ts";
 import { naturalGap, timeline } from "../../video/src/types.ts";
 import { bgmLevel, BGM_UNDER_DIALOGUE } from "../../video/src/shared/bgm.ts";
@@ -166,21 +166,28 @@ test("playbook prompt block: at most 12 rules, flattened so a stored rule can't 
   assert.equal(cleanRule("a\tb\r\nc"), "a b c");
   // the scheduler loads it for every script, and the QA audit gets the same rules
   const slot = read("src/lib/scheduler-server.ts");
-  assert.match(slot, /const playbookText = playbook \? playbookBlock\(playbook\) : "";/);
-  assert.match(slot, /playbook: playbookText,\s*targetLines,/);
+  assert.match(slot, /const tunableTarget = playbook\?\.targetLines \?\? null;/);
+  assert.match(slot, /const playbookText = playbook \? playbookBlock\(\{ \.\.\.playbook, targetLines: targetFor\(format, tunableTarget\) \}\) : "";/);
+  // the prompt gets the raw tunable and resolves the format's target once (twice would turn 11 into 10)
+  assert.match(slot, /playbook: playbookText,\s*targetLines: tunableTarget,/);
 });
 
-test("target line count widens the accepted range (never below 12) and changes nothing at the default 14", () => {
-  assert.deepEqual(lineRange("koran_kinetik" as never, 14), [13, 15]);
-  assert.deepEqual(lineRange("koran_kinetik" as never, 16), [13, 17]);
-  assert.deepEqual(lineRange("koran_kinetik" as never, 12), [12, 15]);
-  assert.deepEqual(lineRange("koran_kinetik" as never, null), [13, 15]);
-  const lines = Array.from({ length: 16 }, (_, i) => ({ speaker: i % 2 ? "ocu" : "uco", text: "Baris yang cukup panjang untuk dihitung", emotion: "deadpan", layout: "standard" })) as never;
-  assert.ok(showBibleProblems(lines, "koran_kinetik" as never).some((p) => /16 lines \(max 15/.test(p)));
-  assert.ok(!showBibleProblems(lines, "koran_kinetik" as never, 16).some((p) => /16 lines \(max/.test(p)));
+test("target line count picks a length inside the format window (Comedy Debate 3 fewer, default 11) and never widens it", () => {
+  assert.deepEqual(lineRange("koran_kinetik"), [12, 14]);
+  assert.deepEqual(lineRange("comedy_debate"), [10, 12]);
+  for (const t of [12, 13, 14, 15, 16, null]) for (const f of ["comedy_debate", "koran_kinetik"] as const) {
+    const [lo, hi] = lineRange(f);
+    assert.ok(targetFor(f, t) >= lo && targetFor(f, t) <= hi, `${f} target ${t} stays in ${lo}-${hi}`);
+  }
+  assert.deepEqual([12, 13, 14, 15, 16, null].map((t) => targetFor("comedy_debate", t)), [10, 10, 11, 12, 12, 11]);
+  assert.deepEqual([12, 13, 14, 15, 16, null].map((t) => targetFor("koran_kinetik", t)), [12, 13, 14, 14, 14, 14]);
+  assert.deepEqual([12, 14, 16].map((t) => targetFor("affiliate", t)), [13, 14, 15], "the Affiliate Debate stays 13-15");
+  const lines = Array.from({ length: 15 }, (_, i) => ({ speaker: i % 2 ? "ocu" : "uco", text: "Baris yang cukup panjang untuk dihitung", emotion: "deadpan", layout: "standard" })) as never;
+  assert.ok(showBibleProblems(lines, "koran_kinetik").some((p) => /15 lines \(max 14/.test(p)));
+  assert.match(showBiblePrompt({ format: "comedy_debate", label: "Comedy Debate", brief: "b", seed: "s", bankProps: "", targetLines: 14 }), /10-12 baris termasuk outro CTA \(sekitar 38-46 detik\), targetkan 11 baris/);
+  assert.match(showBiblePrompt({ format: "koran_kinetik", label: "Koran Kinetik", brief: "b", seed: "s", bankProps: "", targetLines: 16 }), /12-14 baris termasuk outro CTA \(sekitar 48-60 detik\), targetkan 14 baris/);
 });
 
-// ------------------------------------------------------------------ engagement score and partial permissions
 test("engagement score: shares, saves, comments and watch time outweigh raw views", () => {
   const quiet = engagementScore({ views: 300, likes: 20, comments: 6, shares: 9, saves: 7, avg_view_pct: 82 });
   const loud = engagementScore({ views: 3000, likes: 40, comments: 2, shares: 0, saves: 0, avg_view_pct: 35 });
@@ -331,7 +338,11 @@ test("QA gate: a script with 3 Ocu beats in a row is rejected, regenerated exact
   assert.match(audited.log[0], /FAILED: playbook: rule 1: line 8 moralizes/);
   const down = await runQaGate({ draft: { lines: good }, rules: ["x"], audit: async () => Promise.reject(new Error("Gemini 503")), regenerate: async () => assert.fail("no retry for an audit outage") });
   assert.equal(down.retried, false);
-  assert.match(down.log[0], /playbook audit skipped \(Gemini 503\)/);
+  assert.equal(down.log[0], "QA gate pass 1: audit skipped (Gemini 503)");
+  // an answer without a pass / fail verdict is skipped too, never counted as a failure
+  const vague = await runQaGate({ draft: { lines: good }, rules: ["x"], audit: async () => ({ violations: ["?"] }) as never, regenerate: async () => assert.fail("no retry for a vague audit") });
+  assert.equal(vague.retried, false);
+  assert.match(vague.log[0], /audit skipped \(the audit answer had no pass \/ fail verdict\)/);
   // wired after script generation; the worker prints both passes in the slot run log
   const slot = read("src/lib/scheduler-server.ts");
   assert.match(slot, /const gate = await runQaGate\(\{/);

@@ -2,11 +2,12 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { ManualLine } from "./manualScriptParser";
 import type { ProgressUpdate } from "./slotProgress";
-import { LEGACY_SHOW_DIRECTION, MIN_LINES, PROP_STYLE, SHOW_SCHEMA, showDirection, dropProp, betterAttempt, episodePropName, mapPropSlugs, parsePropSpecs, showBibleProblems, showBiblePrompt, withCta, type PropSpec } from "./showBible";
+import { LEGACY_SHOW_DIRECTION, lineRange, PROP_STYLE, targetFor, SHOW_SCHEMA, showDirection, dropProp, betterAttempt, episodePropName, mapPropSlugs, parsePropSpecs, showBibleProblems, showBiblePrompt, withCta, type PropSpec } from "./showBible";
 import manifest from "../../video/src/assets/assetManifest.json";
 import { PNG_PROPS } from "../../video/src/props/library";
 import { db } from "./db";
 import { parseSeeds } from "./gemini-core";
+import { autoFormat, bankTopics, pickPillars, pillarOfSource, topicPrompt, topicProblems, type PillarId } from "./topics";
 import { geminiImage, geminiJson, geminiText } from "./gemini-text";
 import { hookLine, manualCaptions } from "./publish/manualCaptions";
 import { saveCaptions } from "./publish/approval";
@@ -152,11 +153,15 @@ export async function topUp(
 ): Promise<number> {
   if (!s.is_active) return 0;
   const plan = plannedSlots(s, now, QUEUE_DAYS + 1);
+  // never an auto Affiliate Debate slot while the product bank has no active product: a Comedy Debate instead
+  const active = plan.some((p) => p.format === "affiliate")
+    ? await import("./affiliate/server").then((m) => m.listProducts()).then((ps) => ps.filter((p) => p.status === "active").length).catch(() => 0)
+    : 0;
   let added = 0;
   for (const p of plan) {
     const r = await db()`
       INSERT INTO episode_queue (schedule_id, user_id, scheduled_for, slot_index, format)
-      VALUES (${s.id}, ${s.user_id}, ${p.scheduledFor}, ${p.slotIndex}, ${p.format})
+      VALUES (${s.id}, ${s.user_id}, ${p.scheduledFor}, ${p.slotIndex}, ${autoFormat(p.format, active)})
       ON CONFLICT (schedule_id, scheduled_for) DO NOTHING`;
     added += r.count;
   }
@@ -316,40 +321,61 @@ const SEED_SCHEMA = {
 };
 
 /**
- * Gemini topics, one per format given (same order). Throws with the real reason (HTTP status, model, Gemini's message,
- * or what came back when nothing usable did); the answer is parsed tolerantly (JSON, fenced JSON or plain lines).
+ * New topics, one per format given (same order), from the 8-pillar editorial rotation (lib/topics.ts): each slot gets
+ * a pillar suited to its format (never the same pillar twice in a row, the least recently used first), Gemini writes
+ * a high-stakes, debate-worthy topic for it, and a topic that is a banned cliché, an invented premise or a repeat of
+ * the last 10 episode titles / queued seeds is replaced from the curated topic bank. Throws with the real reason when
+ * Gemini fails (HTTP status, model, message, or what came back when nothing usable did). Stored sources name the
+ * pillar: "gemini:<pillar>" or "bank:<pillar>".
  */
-export async function suggestTopics(s: Pick<ScheduleRow, "user_id" | "topic_hint">, formats: EpisodeFormat[]): Promise<string[]> {
-  const recent = await db()<{ t: string }[]>`
-    SELECT topic_seed AS t FROM episode_queue WHERE user_id = ${s.user_id} AND topic_seed IS NOT NULL ORDER BY scheduled_for DESC LIMIT 30`;
-  const { text, model } = await geminiText(
-    `Kamu penulis ide untuk "Uco & Ocu", serial komedi pendek berbahasa Indonesia (Uco: heboh, optimis; Ocu: kalem, sinis).
-Tulis ${formats.length} topik episode yang segar, satu per format di bawah (urutannya sama). Tiap topik satu kalimat pendek
-(maks 20 kata), spesifik, relevan untuk anak muda Indonesia, bisa dicek faktanya. Tanpa em dash, tanpa angka karangan.
-${s.topic_hint ? `Arah dari kreator: ${s.topic_hint}\n` : ""}Format:
-${formats.map((f, i) => `${i + 1}. ${FORMATS[f].label}: ${FORMATS[f].brief}`).join("\n")}
-Jangan ulangi topik ini:
-${recent.map((r) => `- ${r.t}`).join("\n") || "- (belum ada)"}`,
-    { schema: SEED_SCHEMA },
-  );
-  const seeds = parseSeeds(text, formats.length);
-  if (!seeds.length) throw new Error(`Gemini (${model}) returned no usable topic: "${text.replace(/\s+/g, " ").slice(0, 160)}"`);
-  return seeds;
+export async function suggestTopics(s: Pick<ScheduleRow, "user_id" | "topic_hint">, formats: EpisodeFormat[]): Promise<{ topic: string; source: string; pillar: PillarId }[]> {
+  const sql = db();
+  const [titles, seeds] = await Promise.all([
+    sql<{ t: string }[]>`SELECT title AS t FROM content_projects WHERE user_id = ${s.user_id} AND title IS NOT NULL ORDER BY created_at DESC LIMIT 10`,
+    sql<{ t: string; src: string | null }[]>`
+      SELECT topic_seed AS t, topic_source AS src FROM episode_queue WHERE user_id = ${s.user_id} AND topic_seed IS NOT NULL
+      ORDER BY (status = 'queued' AND scheduled_for > now()) DESC, scheduled_for DESC LIMIT 20`,
+  ]);
+  const recent = [...titles.map((r) => r.t), ...seeds.map((r) => r.t)];
+  const pillars = pickPillars(formats, seeds.map((r) => pillarOfSource(r.src)));
+  const slots = formats.map((f, i) => ({ format: f, pillar: pillars[i], formatLabel: FORMATS[f === "affiliate" ? "comedy_debate" : f].label }));
+  const { text, model } = await geminiText(topicPrompt({ slots, recent, hint: s.topic_hint }), { schema: SEED_SCHEMA, temperature: 0.95 });
+  const suggested = parseSeeds(text, formats.length);
+  if (!suggested.length) throw new Error(`Gemini (${model}) returned no usable topic: "${text.replace(/\s+/g, " ").slice(0, 160)}"`);
+  const out: { topic: string; source: string; pillar: PillarId }[] = [];
+  const taken = [...recent];
+  for (const [i, slot] of slots.entries()) {
+    const t = suggested[i]?.replace(/\s*[—–]\s*/g, ", ").trim();
+    const problems = t ? topicProblems(t, taken) : ["missing"];
+    if (t && !problems.length) {
+      out.push({ topic: t, source: `gemini:${slot.pillar}`, pillar: slot.pillar });
+      taken.push(t);
+      continue;
+    }
+    const [b] = bankTopics([{ format: slot.format, pillar: slot.pillar }], taken);
+    console.log(`[scheduler] topic for slot ${i + 1} (${slot.pillar}) rejected: ${problems.join("; ")}${b ? `; using the topic bank (${b.pillar})` : "; nothing left in the bank"}`);
+    if (b) {
+      out.push({ topic: b.topic, source: `bank:${b.pillar}`, pillar: b.pillar });
+      taken.push(b.topic);
+    }
+  }
+  return out;
 }
 
-/** Gemini topic seeds for queued slots of the next 3 days that have none. Best effort: a failure is reported, not thrown. */
+/** Topic seeds for queued slots of the next 3 days that have none. Best effort: a failure is reported, not thrown.
+ *  Affiliate Debate slots are skipped: their product's problem angle is their topic. */
 export async function fillSeeds(s: ScheduleRow): Promise<{ filled: number; error: string | null }> {
   const sql = db();
   const open = await sql<{ id: string; format: EpisodeFormat }[]>`
-    SELECT id, format FROM episode_queue WHERE schedule_id = ${s.id} AND status = 'queued' AND topic_seed IS NULL
+    SELECT id, format FROM episode_queue WHERE schedule_id = ${s.id} AND status = 'queued' AND topic_seed IS NULL AND format <> 'affiliate'
       AND scheduled_for < now() + make_interval(days => ${QUEUE_DAYS + 1}) ORDER BY scheduled_for LIMIT 12`;
   if (!open.length) return { filled: 0, error: null };
   try {
-    const seeds = await suggestTopics(s, open.map((o) => o.format));
+    const topics = await suggestTopics(s, open.map((o) => o.format));
     let filled = 0;
     for (const [i, o] of open.entries()) {
-      if (!seeds[i]) break;
-      const r = await sql`UPDATE episode_queue SET topic_seed = ${seeds[i]}, topic_source = 'gemini', updated_at = now() WHERE id = ${o.id} AND topic_seed IS NULL`;
+      if (!topics[i]) break;
+      const r = await sql`UPDATE episode_queue SET topic_seed = ${topics[i].topic}, topic_source = ${topics[i].source}, updated_at = now() WHERE id = ${o.id} AND topic_seed IS NULL`;
       filled += r.count;
     }
     return { filled, error: null };
@@ -458,28 +484,34 @@ export async function scriptSlot(
   let seed = s.topic_seed ?? (product ? product.problem_angle : null);
   if (!seed) {
     // this slot is already claimed (scripting), so ask Gemini for its own topic; a failure names the real cause
+    let picked: { topic: string; source: string } | undefined;
     try {
-      [seed] = await suggestTopics({ user_id: s.user_id, topic_hint: r.topic_hint }, [format]);
+      [picked] = await suggestTopics({ user_id: s.user_id, topic_hint: r.topic_hint }, [format]);
     } catch (e) {
       throw new Error(`No topic seed for this slot, and topic suggestion failed: ${(e instanceof Error ? e.message : String(e)).replace(/\.+$/, "")}. Add a topic to the slot, or fix the cause, then retry.`);
     }
-    await sql`UPDATE episode_queue SET topic_seed = ${seed}, topic_source = 'gemini', updated_at = now() WHERE id = ${id}`;
+    if (!picked) throw new Error("No topic seed for this slot, and no suggested topic passed the topic checks. Add a topic to the slot, then retry.");
+    seed = picked.topic;
+    await sql`UPDATE episode_queue SET topic_seed = ${seed}, topic_source = ${picked.source}, updated_at = now() WHERE id = ${id}`;
   }
   const bank = await propBank(s.user_id);
   const episodeId = randomUUID();
   // the Showrunner Playbook (active rules, winning hooks, recent review complaints, the target line count)
   const { getPlaybook } = await import("./insights/server");
   const { playbookBlock } = await import("./insights/playbook");
-  const { runQaGate, auditPrompt, AUDIT_SCHEMA } = await import("./insights/qa-gate");
+  const { runQaGate, auditPrompt, AUDIT_SCHEMA, retentionProblems, SHOW_AUDIT_RULES } = await import("./insights/qa-gate");
   const { affiliateQaProblems, handoffNote, pinnedComment } = await import("./affiliate/affiliate");
   const playbook = await getPlaybook().catch((e) => {
     console.error(`[scheduler] slot ${id}: playbook unavailable (${e instanceof Error ? e.message : String(e)}); writing without it`);
     return null;
   });
-  const playbookText = playbook ? playbookBlock(playbook) : "";
-  const targetLines = playbook?.targetLines ?? null;
+  // the tunable target (12-16) is per format: Koran Kinetik inside 12-14, Comedy Debate 3 fewer inside 10-12 (default
+  // 11). The prompt resolves it itself (targetFor), so it gets the raw tunable; the playbook block gets the result.
+  const tunableTarget = playbook?.targetLines ?? null;
+  const playbookText = playbook ? playbookBlock({ ...playbook, targetLines: targetFor(format, tunableTarget) }) : "";
+  const formatMin = lineRange(format)[0];
   // the Show Bible script; a short or flat one is retried once with the problems spelled out, then the better kept
-  type Attempt = { title: string; lines: ManualLine[]; problems: string[]; props: PropSpec[]; names: Record<string, string> };
+  type Attempt = { title: string; lines: ManualLine[]; problems: string[]; props: PropSpec[]; names: Record<string, string>; rawCallouts: (string | null)[] };
   const write = async (strict: string[] | undefined, temperature: number): Promise<Attempt> => {
     const draft = await geminiJson<DraftScript>(
       showBiblePrompt({
@@ -490,7 +522,7 @@ export async function scriptSlot(
         bankProps: usableProps(bank).map((b) => b.name).join(", "),
         strict,
         playbook: playbookText,
-        targetLines,
+        targetLines: tunableTarget,
         product,
       }),
       SHOW_SCHEMA,
@@ -501,7 +533,14 @@ export async function scriptSlot(
     const clean = sanitizeScript({ ...draft, lines: mapPropSlugs(draft.lines ?? [], names) }, { fresh: Object.values(names), bank }, seed.slice(0, 80), 1);
     const lines = withCta(clean.lines, format);
     const used = props.filter((p) => lines.some((l) => l.prop_tag === names[p.slug]));
-    return { title: clean.title, lines, problems: showBibleProblems(lines, format, targetLines), props: used, names };
+    // the callouts as Gemini wrote them (the cleaner cuts them to 4 words; the QA gate must see the long ones), lined
+    // up with the cleaned lines (the same lines sanitizeScript keeps, then null for an appended CTA)
+    const rawCallouts = (draft.lines ?? [])
+      .slice(0, 20)
+      .filter((d) => (d.speaker === "uco" || d.speaker === "ocu") && String(d.text ?? "").trim())
+      .map((d) => (d.thought === true || d.thought_bubble === true || String(d.pose ?? d.emotion ?? "").toLowerCase() === "thought" ? null : (d.callout ?? null)));
+    while (rawCallouts.length < lines.length) rawCallouts.push(null);
+    return { title: clean.title, lines, problems: showBibleProblems(lines, format), props: used, names, rawCallouts };
   };
   let best: Attempt | null = null;
   let lastError = "";
@@ -525,18 +564,20 @@ export async function scriptSlot(
     const gate = await runQaGate({
       draft: best,
       rules,
+      showRules: SHOW_AUDIT_RULES,
       audit: (lines, r) => geminiJson<{ pass: boolean; violations: string[] }>(auditPrompt(lines, r), AUDIT_SCHEMA, { temperature: 0.1 }),
-      // the Affiliate Debate also: no pitch in lines 1-2, a real problem setup, a direct basket CTA
-      extra: product ? (lines) => affiliateQaProblems(lines, product!) : undefined,
+      // retention (line window, cold hook, ≤ 2 lecture beats in a row, ≤ 4-word callouts, silent thoughts, a sharp
+      // payoff + share CTA); the Affiliate Debate also: no pitch in lines 1-2, a real problem setup, a basket CTA
+      extra: (lines, d) => [...retentionProblems(lines, { format, rawCallouts: d.rawCallouts }), ...(product ? affiliateQaProblems(lines, product) : [])],
       regenerate: (critique) => write([...critique.map((c) => `QA: ${c}`), ...best!.problems], 0.6),
     });
     qa = [...qa, ...gate.log];
     for (const l of qa) console.log(`[scheduler] slot ${id} ${l}`);
     // the repair still has to be a usable Show Bible script: keep it only when it isn't shorter than the minimum
-    if (gate.final !== best && gate.final.lines.length >= MIN_LINES) best = gate.final;
+    if (gate.final !== best && gate.final.lines.length >= formatMin) best = gate.final;
   }
   if (!best) throw new Error(lastError || "Gemini returned no script.");
-  if (best.lines.length < MIN_LINES) throw new Error(`Gemini wrote only ${best.lines.length} lines twice (a scheduled episode needs at least ${MIN_LINES}). Retry or regenerate the slot.`);
+  if (best.lines.length < formatMin) throw new Error(`Gemini wrote only ${best.lines.length} lines twice (a scheduled ${FORMATS[format].label} needs at least ${formatMin}). Retry or regenerate the slot.`);
   const script = { title: best.title, lines: best.lines };
   const missing = missingProps(script.lines, bank, Object.values(best.names));
   if (missing.length) throw new Error(`The script names props that don't exist: ${missing.join(", ")}.`); // never happens: sanitizeScript resolves every tag

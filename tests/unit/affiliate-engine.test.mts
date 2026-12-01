@@ -122,7 +122,8 @@ test("a draft that pitches in lines 1-2 is rejected and regenerated exactly once
   assert.equal(report.final.lines, good);
   assert.match(report.log[0], /QA gate pass 1: FAILED: .*line 1/);
   assert.equal(report.log[1], "QA gate pass 2 (repair): passed");
-  assert.match(read("src/lib/scheduler-server.ts"), /extra: product \? \(lines\) => affiliateQaProblems\(lines, product!\) : undefined,/);
+  // wired next to the retention checks every format gets
+  assert.match(read("src/lib/scheduler-server.ts"), /extra: \(lines, d\) => \[\.\.\.retentionProblems\(lines, \{ format, rawCallouts: d\.rawCallouts \}\), \.\.\.\(product \? affiliateQaProblems\(lines, product\) : \[\]\)\],/);
 });
 
 test("the Affiliate Debate prompt: 85/15 structure, the product as data, no pitch on lines 1-2, a direct basket CTA line", () => {
@@ -209,17 +210,17 @@ test("conversion logging: validated whole numbers on a known platform; totals an
 // ------------------------------------------------------------------ 5. the Pattern Analyst guardrail
 test("the Pattern Analyst is told the Show Bible hard rules, and a rule breaking one is dropped anyway", () => {
   assert.match(SHOW_BIBLE_GUARDRAIL, /Never shorten either name \(no "Cu"/);
-  assert.match(SHOW_BIBLE_GUARDRAIL, /12 to 16 lines/);
+  assert.match(SHOW_BIBLE_GUARDRAIL, /10 to 16 lines including the outro CTA, by format: Comedy Debate 10-12, Koran Kinetik 12-14/);
   assert.match(SHOW_BIBLE_GUARDRAIL, /silent inner monologue/);
   const server = read("src/lib/insights/server.ts");
   assert.match(server, /Only patterns the data supports\. Category: topic, script, pacing, voice or visual\.\n\n\$\{SHOW_BIBLE_GUARDRAIL\}/);
   assert.match(server, /const bad = showBibleViolation\(r\.rule\);\s*if \(bad\) \{/);
   // the two rules production's analyst wrote before the cleanup, and a thought-bubble breach
   assert.equal(showBibleViolation("Start the hook by directly addressing your partner as Cu followed immediately by an absurd boast."), "shortens Uco / Ocu");
-  assert.equal(showBibleViolation("Structure scripts with sixteen to twenty rapid-fire dialogue lines to boost narrative substance."), "line count outside 12-16");
-  assert.equal(showBibleViolation("Write 10 lines for faster pacing."), "line count outside 12-16");
+  assert.equal(showBibleViolation("Structure scripts with sixteen to twenty rapid-fire dialogue lines to boost narrative substance."), "line count outside 10-16");
+  assert.equal(showBibleViolation("Write 8 lines for faster pacing."), "line count outside 10-16");
   assert.equal(showBibleViolation("Have Ocu answer Uco's thought bubble with a deadpan retort."), "breaks the silent thought rule");
-  for (const fine of ["Keep scripts at 13 to 15 lines.", "Open with a confrontational question about a costly habit.", "Land the stat card before second 20.", "Use the thought bubble for Uco's hypocrisy."]) assert.equal(showBibleViolation(fine), null, fine);
+  for (const fine of ["Keep scripts at 13 to 15 lines.", "Keep Comedy Debates at 10 to 12 lines.", "Write 10 lines for faster pacing.", "Open with a confrontational question about a costly habit.", "Land the stat card before second 20.", "Use the thought bubble for Uco's hypocrisy."]) assert.equal(showBibleViolation(fine), null, fine);
 });
 
 // ------------------------------------------------------------------ 6. migration 022

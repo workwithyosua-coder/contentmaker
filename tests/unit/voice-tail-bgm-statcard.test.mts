@@ -206,13 +206,12 @@ test("cards say PSIKOLOGI / GRAFIK only for a named concept / a drawn graph; oth
   assert.match(showBiblePrompt({ format: "koran_kinetik", label: "Koran Kinetik", brief: "b", seed: "s", bankProps: "" }), /"brain-badge" HANYA kalau baris itu menyebut konsep psikologi ber-NAMA/);
 });
 
-test("scheduled episodes stay 55-68 s: 13-15 lines, the outro included", () => {
-  for (const f of Object.values(FORMAT_SPEC)) {
-    assert.deepEqual(f.lines, [13, 15]);
-    assert.equal(f.seconds, "55-68");
-  }
+test("scheduled episodes are Shorts-length: Comedy Debate 10-12 lines (38-46 s), Koran Kinetik 12-14 (48-60 s), the outro included", () => {
+  assert.deepEqual([FORMAT_SPEC.comedy_debate.lines, FORMAT_SPEC.comedy_debate.seconds], [[10, 12], "38-46"]);
+  assert.deepEqual([FORMAT_SPEC.koran_kinetik.lines, FORMAT_SPEC.koran_kinetik.seconds], [[12, 14], "48-60"]);
+  for (const f of [FORMAT_SPEC.affiliate, FORMAT_SPEC.diagram_taktis]) assert.deepEqual([f.lines, f.seconds], [[13, 15], "55-68"]);
   const p = showBiblePrompt({ format: "koran_kinetik", label: "Koran Kinetik", brief: "b", seed: "s", bankProps: "" });
-  assert.match(p, /Tulis SATU episode format Koran Kinetik \(55-68 detik\)/);
-  assert.match(p, /Kurang dari 13 atau lebih dari 15 baris = gagal/);
+  assert.match(p, /Tulis SATU episode format Koran Kinetik \(48-60 detik\)/);
+  assert.match(p, /Kurang dari 12 atau lebih dari 14 baris = gagal/);
   assert.match(p, /PENJELASAN maksimal 42 karakter/);
 });

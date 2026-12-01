@@ -26,8 +26,8 @@ const PCM = (() => {
 })();
 let scriptMode = 'good';
 let scriptCalls = 0;
-// a Show Bible draft: n lines (the last one the FOLLOW @UCO.OCU outro), 2 fresh prop specs, one exact bank prop,
-// takeover stat cards, a thought twist, an explainer card, callouts and SFX
+// a Show Bible draft in the 5-stage blueprint: n lines (the last one the share-first outro), 2 fresh prop specs, one
+// exact bank prop, 2 spaced takeover stat cards, an early silent thought, an explainer card, callouts of max 4 words
 const SHOW = (n) => ({
   title: 'Rendang diblender — inovasi atau dosa?',
   propSpecs: [
@@ -38,17 +38,17 @@ const SHOW = (n) => ({
     const last = i === n - 1;
     const uco = i % 2 === 0 && !last;
     return {
-      beat: i === 0 ? 'hook' : last ? 'button' : i === 8 ? 'insight' : i === 11 ? 'concession' : 'escalation',
+      beat: i === 0 ? 'hook' : last ? 'button' : i === 5 ? 'insight' : i === 7 ? 'concession' : 'escalation',
       speaker: uco ? 'uco' : 'ocu',
-      text: last ? 'Follow @uco.ocu biar nggak ketipu lagi!' : i === 0 ? 'Rendang diblender jadi jus, gue bilang ini inovasi!' : `Baris ${i + 1}: lo serius mau minum rendang?`,
-      subtitle: last ? "Follow @uco.ocu so you don't get fooled again!" : `Line ${i + 1}: blended rendang talk.`,
-      pose: last ? 'cta' : i === 11 ? 'thought' : uco ? (i === 2 ? 'angry' : 'triumphant') : i === 8 ? 'explaining' : 'deadpan',
+      text: last ? 'Kirim ke temen lo yang doyan rendang, terus follow Uco dan Ocu!' : i === 0 ? 'Rendang diblender jadi jus, gue bilang ini inovasi!' : `Baris ${i + 1}: lo serius mau minum rendang?`,
+      subtitle: last ? 'Send this to your friend who loves rendang, then follow @uco.ocu!' : `Line ${i + 1}: blended rendang talk.`,
+      pose: last ? 'cta' : i === 7 ? 'thought' : uco ? (i === 2 ? 'angry' : 'triumphant') : i === 5 ? 'explaining' : 'deadpan',
       shot: uco ? 'solo-uco' : 'solo-ocu',
-      callout: [0, 4, 8, 10].includes(i) ? 'JUS RENDANG 35 RIBU' : '',
-      layout: [4, 10].includes(i) ? 'takeover' : 'standard',
-      statCard: [4, 10].includes(i) ? '35 RIBU | SEGELAS JUS RENDANG' : '',
-      explainerCard: i === 8 ? 'brain-badge' : 'none',
-      sfx: [0, 4, 8, 10, 12].includes(i) ? ['pop'] : [],
+      callout: [0, 3, 5, 9].includes(i) ? 'JUS RENDANG 35 RIBU' : '',
+      layout: [4, 8].includes(i) && !last ? 'takeover' : 'standard',
+      statCard: [4, 8].includes(i) && !last ? '35 RIBU | SEGELAS JUS RENDANG' : '',
+      explainerCard: i === 5 ? 'brain-badge' : 'none',
+      sfx: [0, 4, 8].includes(i) ? ['pop'] : [],
       prop: i === 0 ? 'jus-rendang' : i === 1 ? 'bubur-kerupuk' : i === 3 ? 'sendok-raksasa' : i === 5 ? 'kalkulator-9-juta' : 'none',
       kicker: 'FAKTA',
       headline: 'JUS RENDANG',
@@ -62,6 +62,16 @@ const PROP_PNG = (() => {
   require('child_process').execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=white:s=512x512', '-vf', 'drawbox=x=150:y=150:w=212:h=212:color=black:t=fill,drawbox=x=160:y=160:w=192:h=192:color=0xEB6E28:t=fill,drawbox=x=220:y=210:w=40:h=40:color=white:t=fill', '-frames:v', '1', f]);
   return fs.readFileSync(f).toString('base64');
 })();
+const TOPICS = [
+  'Lowongan Minta Pengalaman Lima Tahun Buat Fresh Graduate: Masuk Akal? Taruhannya: data pengangguran muda BPS.',
+  'Kopi susu gula aren tiap pagi: hemat atau boncos?',
+  'Minum Obat Sisa Resep Tetangga: Hemat atau Bahaya? Taruhannya: resistensi antimikroba.',
+  'Banjir di Kampung yang Sama Tiap Tahun: Salah Hujan atau Salah Tata Kota? Taruhannya: penurunan tanah.',
+  'Arisan Online Bawa Kabur Uang Member: Kenapa Kita Masih Ikut? Taruhannya: skema Ponzi.',
+  'Tilang Elektronik Sampai ke Rumah: Adil atau Jebakan Data? Taruhannya: aturan ETLE Polri.',
+  'Wisuda TK Pakai Toga Sewaan Mahal: Gengsi Ortu atau Kenangan Anak? Taruhannya: biaya pendidikan dasar.',
+  'Laporan Keuangan Pinjol Legal: Bunga Harian Setara Berapa Persen Setahun? Taruhannya: batas bunga OJK.',
+];
 const mock = http
   .createServer((req, res) => {
     let body = '';
@@ -92,10 +102,15 @@ const mock = http
       let out;
       if (/topik episode/.test(text)) {
         const n = Number(/Tulis (\d+) topik/.exec(text)?.[1] ?? 1);
-        out = { seeds: Array.from({ length: n }, (_, i) => `Topik Gemini ${i + 1}: kenapa harga cabai naik tiap Lebaran`) };
+        // distinct high-stakes topics, with one banned cliché the engine must replace from its topic bank
+        out = { seeds: Array.from({ length: n }, (_, i) => TOPICS[i % TOPICS.length]) };
+      } else if (/QA editor of "Uco & Ocu"/.test(text)) {
+        out = { pass: true, violations: [] };
       } else if (scriptMode === 'good') {
-        // the first attempt comes back short (9 lines): the Show Bible retry asks again, strictly
-        out = SHOW(scriptCalls++ === 0 ? 9 : 15);
+        // the first attempt comes back short (9 lines): the Show Bible retry asks again, strictly, and gets the
+        // format's target length (Comedy Debate 11, Koran Kinetik 14)
+        const target = Number(/targetkan (\d+) baris/.exec(text)?.[1] ?? 11);
+        out = SHOW(scriptCalls++ === 0 ? 9 : target);
       } else out = { title: 'x', lines: [{ speaker: 'uco', text: 'cuma satu baris' }] };
       // topics come back in a ```json fence, as models sometimes answer
       const answer = /topik episode/.test(text) ? '```json\n' + JSON.stringify(out, null, 2) + '\n```' : JSON.stringify(out);
@@ -201,15 +216,21 @@ const step = async (...args) =>
   // a Comedy Debate slot: it must render in Koran Kinetik (the schedule's visual style), never the 2D comic
   await sql`UPDATE episode_queue SET format = 'comedy_debate' WHERE id = ${target}`;
   const plan = await step('plan', target);
-  const gemSeeds = await sql`SELECT count(*)::int AS n FROM episode_queue WHERE user_id = ${u.id} AND topic_source = 'gemini'`;
-  check('tick: Gemini seeds for slots without a topic', gemSeeds[0].n > 0 && /topic seed\(s\) from Gemini/.test(plan), `${gemSeeds[0].n}`);
+  const gemSeeds = await sql`SELECT count(*)::int AS n FROM episode_queue WHERE user_id = ${u.id} AND topic_source LIKE 'gemini:%'`;
+  check('tick: Gemini seeds for slots without a topic, the pillar stored', gemSeeds[0].n > 0 && /topic seed\(s\) from Gemini/.test(plan), `${gemSeeds[0].n}`);
+  const auto = await sql`SELECT topic_seed, topic_source FROM episode_queue WHERE user_id = ${u.id} AND topic_source ~ '^(gemini|bank):' ORDER BY scheduled_for`;
+  const pillars = auto.map((r) => r.topic_source.split(':')[1]);
+  check('topics: the cliché is replaced from the topic bank, never stored', auto.some((r) => r.topic_source.startsWith('bank:')) && !auto.some((r) => /kopi susu/i.test(r.topic_seed)), JSON.stringify(auto.map((r) => r.topic_source)));
+  check('topics: never the same pillar twice in a row, and never the same subject twice', pillars.every((p, i) => i === 0 || p !== pillars[i - 1]) && new Set(auto.map((r) => r.topic_seed)).size === auto.length, pillars.join(', '));
   check('tick: claims the slot (scripting)', plan.includes(`slots=["${target}"]`), plan.trim().split('\n').pop());
   const textBefore = requests.filter((r) => !r.tts).length;
   const prep = await step('prepare', target);
   const [slot] = await sql`SELECT status, episode_id, render_job_id FROM episode_queue WHERE id = ${target}`;
   check('prepare: rendering, with an episode and a render job', slot.status === 'rendering' && slot.episode_id && slot.render_job_id, JSON.stringify(slot));
   const scriptReqs = requests.filter((r) => !r.tts && !r.image).slice(textBefore).filter((r) => /Show Bible|head writer "Uco & Ocu"/.test(r.text));
-  check('script: Show Bible prompt; the 9-line draft is retried once, strictly', scriptReqs.length === 2 && /13-15 baris termasuk outro CTA/.test(scriptReqs[0].text) && /PERCOBAAN SEBELUMNYA DITOLAK karena: only 9 lines \(needs 13-15\)/.test(scriptReqs[1].text), `${scriptReqs.length} script requests`);
+  check('script: Show Bible prompt (Comedy Debate 10-12, target 11); the 9-line draft is retried once, strictly; the QA gate passes the retry', scriptReqs.length === 2 && /10-12 baris termasuk outro CTA \(sekitar 38-46 detik\), targetkan 11 baris/.test(scriptReqs[0].text) && /PERCOBAAN SEBELUMNYA DITOLAK karena: only 9 lines \(needs 10-12\)/.test(scriptReqs[1].text), `${scriptReqs.length} script requests`);
+  const audits = requests.slice(textBefore).filter((r) => /QA editor of "Uco & Ocu"/.test(r.text));
+  check('QA gate: the show rules are audited (a topic-tied silent thought, a sharp ending) with no playbook rule', audits.length === 1 && /THIS episode's topic/.test(audits[0].text) && /never a moral lecture/.test(audits[0].text), `${audits.length} audits`);
   const [s] = await sql`SELECT lines, custom, approved_at, direction FROM scripts WHERE project_id = ${slot.episode_id}`;
   const ep6 = slot.episode_id.replace(/-/g, '').slice(0, 6);
   const tags = s.lines.map((l) => l.prop_tag);
@@ -224,7 +245,7 @@ const step = async (...args) =>
   const blank = final.lines.map((l, i) => i > 0 && !visual(final.lines[i - 1]) && !visual(l) ? i + 1 : null).filter(Boolean);
   check('no dead air: no two lines in a row without a prop, callout, card or takeover (also after a prop failed)', blank.length === 0, JSON.stringify(blank));
   const takeovers = s.lines.filter((l) => l.layout === 'takeover' && l.stat);
-  check('script: 15 lines, takeovers, thought, explainer, callouts, SFX, FOLLOW @UCO.OCU outro, approved', s.lines.length === 15 && takeovers.length === 2 && s.lines.some((l) => l.thought_bubble) && s.lines.some((l) => l.overlay === 'brain-badge') && s.lines.filter((l) => l.kinetic_text).length >= 5 && s.lines.at(-1).emotion === 'cta' && s.direction.startsWith('CTA: FOLLOW @UCO.OCU\nBGM: urgent') && s.direction.includes('BGM off on thought') && s.custom && s.approved_at && !JSON.stringify(s.lines).includes('—'));
+  check('script: 11 lines, 2 takeovers, thought, explainer, callouts of max 4 words, the share-first outro, approved', s.lines.length === 11 && takeovers.length === 2 && s.lines.every((l) => !l.kinetic_text || l.kinetic_text.split(/\s+/).length <= 4) && /^Kirim ke temen lo yang .*follow Uco dan Ocu!$/.test(s.lines.at(-1).text) && s.lines.some((l) => l.thought_bubble) && s.lines.some((l) => l.overlay === 'brain-badge') && s.lines.filter((l) => l.kinetic_text).length >= 5 && s.lines.at(-1).emotion === 'cta' && s.direction.startsWith('CTA: FOLLOW @UCO.OCU\nBGM: urgent') && s.direction.includes('BGM off on thought') && s.custom && s.approved_at && !JSON.stringify(s.lines).includes('—'));
   const [p] = await sql`SELECT title, video_style, voice_provider, status, platform_captions IS NOT NULL AS caps FROM content_projects WHERE id = ${slot.episode_id}`;
   const [{ format }] = await sql`SELECT format FROM episode_queue WHERE id = ${target}`;
   const style = 'editorial-paper-cutout'; // every format: the schedule's visual style, Koran Kinetik by default
@@ -233,12 +254,12 @@ const step = async (...args) =>
   const lite = requests.filter((r) => /gemini-3\.8-flash-lite-tts:/.test(r.url)).length;
   const ttsReqs = requests.filter((r) => /tts:/.test(r.url));
   check('voices: Gemini TTS got the line only as text, the acting cue only as speechMetadata.style', ttsReqs.length > 0 && ttsReqs.every((r) => r.text && !/Bacakan|Ucapkan persis|tanpa menambah|style:/i.test(r.text) && r.style && r.style.length > 10), JSON.stringify(ttsReqs[0] && { text: ttsReqs[0].text, style: ttsReqs[0].style }));
-  check('voices: one take per line; gemini-3.8-flash-tts 404 → gemini-3.8-flash-lite-tts', takes[0].n === 15 && lite === 15 && requests.some((r) => /gemini-3\.8-flash-tts:/.test(r.url)), `${takes[0].n} takes, ${lite} lite-tts calls`);
+  check('voices: one take per line; gemini-3.8-flash-tts 404 → gemini-3.8-flash-lite-tts', takes[0].n === 11 && lite === 11 && requests.some((r) => /gemini-3\.8-flash-tts:/.test(r.url)), `${takes[0].n} takes, ${lite} lite-tts calls`);
   const outputs = fs.readFileSync(path.join(OUT, 'gh-output.txt'), 'utf8');
   check('prepare: workflow outputs episode_id, job_id, voice=none', outputs.includes(`episode_id=${slot.episode_id}`) && outputs.includes(`job_id=${slot.render_job_id}`) && outputs.includes('voice=none'));
 
   const [pv] = await sql`SELECT progress_stage, progress_percent, progress_detail FROM episode_queue WHERE id = ${target}`;
-  check('progress: the worker reported real voicing (no RVC: 30-75 %), last line at 75%', pv.progress_stage === 'voicing' && pv.progress_percent === 75 && pv.progress_detail === 'Voicing line 15 of 15', JSON.stringify(pv));
+  check('progress: the worker reported real voicing (no RVC: 30-75 %), last line at 75%', pv.progress_stage === 'voicing' && pv.progress_percent === 75 && pv.progress_detail === 'Voicing line 11 of 11', JSON.stringify(pv));
   check('progress: every report on the way was accepted (no "progress report skipped" warning)', !/progress report skipped/.test(prep), prep.split('\n').find((l) => /skipped/.test(l)));
   const manifestStyle = (await (await fetch(`${base}/api/render/${slot.episode_id}`, { headers: { Authorization: `Bearer ${process.env.RENDER_TOKEN}` } })).json()).videoStyle;
   check('render: the Comedy Debate slot renders as Koran Kinetik', manifestStyle === 'editorial-paper-cutout', manifestStyle);
@@ -329,8 +350,8 @@ const step = async (...args) =>
   check('regenerate: the weak draft is deleted, the slot is queued again', gone && regen.status === 'queued' && regen.episode_id === null && regen.handoff === null && regen.error_message === null, JSON.stringify(regen));
   await step('plan', other);
   await step('prepare', other);
-  const [fresh] = await sql`SELECT q.episode_id, jsonb_array_length(s.lines) AS n FROM episode_queue q JOIN scripts s ON s.project_id = q.episode_id WHERE q.id = ${other}`;
-  check('regenerate: the run writes a fresh Show Bible script', fresh && fresh.episode_id !== weak.id && fresh.n === 15, JSON.stringify(fresh));
+  const [fresh] = await sql`SELECT q.episode_id, q.format, jsonb_array_length(s.lines) AS n FROM episode_queue q JOIN scripts s ON s.project_id = q.episode_id WHERE q.id = ${other}`;
+  check('regenerate: the run writes a fresh Show Bible script at its format\'s target (Comedy Debate 11, Koran Kinetik 14)', fresh && fresh.episode_id !== weak.id && fresh.n === { comedy_debate: 11, koran_kinetik: 14 }[fresh.format], JSON.stringify(fresh));
   await page.goto(`${base}/schedule`);
   await page.getByText('Schedule rule').first().waitFor();
   await page.screenshot({ path: `${OUT}/sched-1-rule.png`, fullPage: false });
