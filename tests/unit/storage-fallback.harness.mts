@@ -11,6 +11,7 @@ const supa = new Map<string, Buffer>([
   ["custom-assets/props/sate.png", Buffer.from("old sate")],
 ]);
 const calls: string[] = [];
+const multipart = new Map<string, { key: string; parts: Map<number, Buffer> }>();
 
 const server = http.createServer((req, res) => {
   const chunks: Buffer[] = [];
@@ -59,6 +60,32 @@ const server = http.createServer((req, res) => {
     const key = decodeURIComponent(rest.join("/"));
     calls.push(`r2 ${req.method} ${key || "?" + u.searchParams.toString()}`);
     if (bucket !== "media") return res.writeHead(404).end();
+    // multipart: start (POST ?uploads), part (PUT ?partNumber&uploadId), complete (POST ?uploadId)
+    if (req.method === "POST" && u.searchParams.has("uploads")) {
+      const id = `U${multipart.size + 1}`;
+      multipart.set(id, { key, parts: new Map() });
+      return res.writeHead(200, { "Content-Type": "application/xml" }).end(`<?xml version="1.0"?><InitiateMultipartUploadResult><Bucket>media</Bucket><Key>${key}</Key><UploadId>${id}</UploadId></InitiateMultipartUploadResult>`);
+    }
+    if (req.method === "PUT" && u.searchParams.has("partNumber")) {
+      const m = multipart.get(u.searchParams.get("uploadId") ?? "");
+      if (!m || m.key !== key) return res.writeHead(404).end();
+      for (const k of u.searchParams.keys()) if (/checksum/i.test(k)) return res.writeHead(400).end("unexpected checksum");
+      const n = Number(u.searchParams.get("partNumber"));
+      m.parts.set(n, body);
+      return res.writeHead(200, { ETag: `"etag-${n}"` }).end();
+    }
+    if (req.method === "POST" && u.searchParams.has("uploadId")) {
+      const id = u.searchParams.get("uploadId")!;
+      const m = multipart.get(id);
+      if (!m) return res.writeHead(404).end();
+      const listed = [...body.toString().matchAll(/<PartNumber>(\d+)<\/PartNumber>|<ETag>([^<]+)<\/ETag>/g)];
+      const etags = listed.filter((x) => x[2]).map((x) => x[2].replace(/&quot;/g, '"'));
+      const numbers = listed.filter((x) => x[1]).map((x) => Number(x[1]));
+      if (etags.some((e, i) => e !== `"etag-${numbers[i]}"`)) return res.writeHead(400).end("<Error><Code>InvalidPart</Code></Error>");
+      r2Objects.set(key, { body: Buffer.concat(numbers.map((n) => m.parts.get(n)!)), type: "video/mp4", mtime: new Date() });
+      multipart.delete(id);
+      return res.writeHead(200, { "Content-Type": "application/xml" }).end(`<?xml version="1.0"?><CompleteMultipartUploadResult><Key>${key}</Key><ETag>"done"</ETag></CompleteMultipartUploadResult>`);
+    }
     if (req.method === "PUT" && key) {
       r2Objects.set(key, { body, type: String(req.headers["content-type"] ?? ""), mtime: new Date("2026-11-28T00:00:00Z") });
       return res.writeHead(200, { ETag: '"1"' }).end();
@@ -103,6 +130,7 @@ if (mode === "r2broken") {
     uploadUrl: await S.signedUploadUrl("sprites/uco-angry-open.png", "studio-assets", true),
     redirect: await S.publicRedirect("studio-assets", "sprites/uco-angry-closed.png"),
     list: (await S.listObjectInfo("sprites", "studio-assets")).map((o) => o.name),
+    video: await S.startVideoUpload("3c2f6fcc-ebb5-4f55-b147-0ed04cc54b8d/video/v1-2026-12-01T07-07-50-000Z.mp4", 136_100_000),
     calls,
   };
   console.log(JSON.stringify(report));
@@ -139,10 +167,25 @@ if (mode === "r2") {
   await S.deleteObjects(["sprites/uco-angry-closed.png", "sprites/uco-angry-open.png"], "studio-assets");
   out.listAfterDelete = (await S.listObjectInfo("sprites", "studio-assets")).map((o) => o.name);
   out.supabaseStillHasDeleted = supa.has("studio-assets/sprites/uco-angry-closed.png");
+  // a 40 MB rendered video, straight to R2: 3 parts of 16 MB, PUT by the worker, joined by the app
+  const vpath = "3c2f6fcc-ebb5-4f55-b147-0ed04cc54b8d/video/v1-2026-12-01T07-07-50-000Z.mp4";
+  const video = Buffer.alloc(40 * 1024 * 1024);
+  for (let i = 0; i < video.length; i += 4096) video[i] = (i / 4096) % 251;
+  const plan = await S.startVideoUpload(vpath, video.length);
+  if (plan.mode !== "r2") throw new Error("expected the R2 plan");
+  const etags: string[] = [];
+  for (const [n, url] of plan.urls.entries()) {
+    const r = await fetch(url, { method: "PUT", body: video.subarray(n * plan.partBytes, (n + 1) * plan.partBytes) });
+    etags.push(r.headers.get("etag")!);
+  }
+  await S.finishVideoUpload(vpath, plan.uploadId, etags);
+  const joined = r2Objects.get(`recordings/${vpath}`);
+  out.video = { mode: plan.mode, parts: plan.urls.length, partBytes: plan.partBytes, etags, joinedOk: Boolean(joined && joined.body.equals(video)), type: joined?.type ?? null, partUrlsHaveChecksum: plan.urls.some((x) => /checksum/i.test(x)) };
   out.r2Keys = [...r2Objects.keys()].sort();
   out.newObjectType = r2Objects.get("recordings/new-episode/line-01.webm")?.type ?? null;
 }
 out.supabaseHasNewUpload = supa.has("recordings/new-episode/line-01.webm");
+if (mode === "supabase") out.videoPlan = await S.startVideoUpload("3c2f6fcc-ebb5-4f55-b147-0ed04cc54b8d/video/v1-x.mp4", 136_100_000);
 out.calls = calls;
 console.log(JSON.stringify(out));
 server.close();
