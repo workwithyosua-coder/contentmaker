@@ -184,3 +184,70 @@ test("hotfix: R2 errors are reported as name / code / status / message with cred
   assert.match(health, /const r2 = await r2Health\(\)\.catch\(\(\) => \(\{ configured: true, ok: false, error: \{ name: "Error", code: null, status: null, message: "The R2 check itself failed; see the function log\." \} \}\)\);/);
   assert.match(read("src/lib/storage.ts"), /endpointHost: new URL\(cfg\.endpoint\)\.host\.replace\(cfg\.accountId, "<account-id>"\)/);
 });
+
+// ------------------------------------------------------------------ rendered videos (the 136 MB render that failed)
+test("a rendered video goes straight to R2 as a multipart upload: no 49 MB cap, no 4 MB parts through Vercel", async () => {
+  const { videoPartCount, VIDEO_PART_BYTES, VIDEO_MAX_BYTES } = await import("../../src/lib/r2.ts");
+  assert.equal(VIDEO_PART_BYTES, 16 * 1024 * 1024, "≥ 5 MiB per part (S3 / R2 minimum)");
+  assert.equal(videoPartCount(136_100_000), 9, "the failed 136.1 MB episode: 9 parts");
+  assert.equal(videoPartCount(1), 1);
+  assert.ok(VIDEO_MAX_BYTES >= 1e9);
+  // through the real storage.ts against a fake R2: start, PUT the parts (ETags), complete: the bytes join exactly
+  const r = harness("r2");
+  assert.deepEqual(
+    { mode: r.video.mode, parts: r.video.parts, partBytes: r.video.partBytes, etags: r.video.etags, joinedOk: r.video.joinedOk, type: r.video.type, checksum: r.video.partUrlsHaveChecksum },
+    { mode: "r2", parts: 3, partBytes: 16 * 1024 * 1024, etags: ['"etag-1"', '"etag-2"', '"etag-3"'], joinedOk: true, type: "video/mp4", checksum: false },
+  );
+});
+
+test("without a working R2 the old app path stays, and an oversized video is refused up front with the real reason", () => {
+  const s = harness("supabase");
+  assert.deepEqual(s.videoPlan, { mode: "app", path: "3c2f6fcc-ebb5-4f55-b147-0ed04cc54b8d/video/v1-x.mp4", maxBytes: 49 * 1024 * 1024, reason: "R2 is not configured" });
+  const b = harness("r2broken");
+  assert.equal(b.video.mode, "app");
+  assert.match(b.video.reason, /^R2 is unavailable \(InvalidAccessKeyId HTTP 403: The AWS Access Key Id you provided does not exist in our records: <access-key-id>/);
+  assert.doesNotMatch(b.video.reason, /AKIDTEST|s3cr3t/);
+  const start = read("src/app/api/render/[id]/video/start/route.ts");
+  assert.match(start, /if \(plan\.mode === "app" && size > plan\.maxBytes\) \{/);
+  assert.match(start, /over the 49 MB limit of uploading without R2 \(\$\{plan\.reason\}\)/);
+  assert.match(start, /\{ status: 413 \}/);
+});
+
+test("/video/complete joins an R2 multipart upload on the path /video/start handed out; a 413 never deletes the parts", async () => {
+  const { isVideoPath, videoPath } = await import("../../src/lib/render-manifest.ts");
+  const id = "3c2f6fcc-ebb5-4f55-b147-0ed04cc54b8d";
+  const p = videoPath(id, 1, new Date("2026-12-01T07:07:50.000Z"));
+  assert.equal(p, `${id}/video/v1-2026-12-01T07-07-50-000Z.mp4`);
+  assert.equal(isVideoPath(id, p), true);
+  for (const bad of [`${id}/video/../x.mp4`, `other/video/v1-x.mp4`, `${id}/takes/v1-2026.mp4`, `${id}/video/v1-2026.webm`, 42]) assert.equal(isVideoPath(id, bad), false, String(bad));
+  const route = read("src/app/api/render/[id]/video/complete/route.ts");
+  assert.match(route, /if \(body\.mode === "r2"\) \{/);
+  assert.match(route, /await finishVideoUpload\(body\.path, body\.uploadId, etags\);/);
+  assert.match(route, /return registerVideo\(id, src\.script, body\.path, size, durationMs\);/);
+  // the old path's 413 keeps the parts (the failed run's retries then said "Part 0 is missing")
+  const over = route.slice(route.indexOf("if (size > APP_VIDEO_MAX_BYTES)"), route.indexOf("const whole"));
+  assert.doesNotMatch(over, /deleteObjects/);
+  // auto-post and the Drive copy still run after either path
+  assert.match(route, /autoPublishAfterRender\(id\)/);
+  assert.match(route, /copyVideoToDrive\(row\.id\)/);
+});
+
+test("the worker: asks /video/start, PUTs parts to R2 (ETags), falls back on an older app, never retries a 4xx", () => {
+  const w = read("video/render.mts");
+  assert.match(w, /await post\(`\/api\/render\/\$\{episodeId\}\/video\/start`, JSON\.stringify\(\{ size: bytes\.length \}\), "application\/json"\)/);
+  assert.match(w, /if \(!\(err instanceof HttpError && err\.status === 404\)\) throw err;\s*plan = \{ mode: "app", reason: "the app has no \/video\/start yet" \};/);
+  assert.match(w, /etags\.push\(await putPart\(url, bytes\.subarray\(n \* plan\.partBytes, \(n \+ 1\) \* plan\.partBytes\), n \+ 1\)\);/);
+  assert.match(w, /JSON\.stringify\(\{ mode: "r2", path: plan\.path, uploadId: plan\.uploadId, etags, size: bytes\.length, durationMs \}\)/);
+  assert.match(w, /const retryable = \(err: unknown\) => !\(err instanceof HttpError\) \|\| err\.status >= 500 \|\| err\.status === 408 \|\| err\.status === 429;/);
+  assert.match(w, /if \(attempt >= 4 \|\| !retryable\(err\)\) throw err;/);
+  // the retry policy itself
+  class HttpError extends Error {
+    constructor(m: string, public status: number) {
+      super(m);
+    }
+  }
+  const retryable = (err: unknown) => !(err instanceof HttpError) || err.status >= 500 || err.status === 408 || err.status === 429;
+  assert.deepEqual([413, 400, 404, 401].map((s) => retryable(new HttpError("x", s))), [false, false, false, false]);
+  assert.deepEqual([500, 502, 503, 408, 429].map((s) => retryable(new HttpError("x", s))), [true, true, true, true, true]);
+  assert.equal(retryable(new TypeError("fetch failed")), true, "a network error is retried");
+});

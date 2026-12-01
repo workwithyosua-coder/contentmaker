@@ -4,7 +4,7 @@
 // them storage.ts keeps using Supabase Storage (and the local driver in tests). Browsers, the GitHub worker and the
 // social publishers only ever get short-lived presigned URLs. No server-only import, so the mapping and the presigning
 // are unit-tested.
-import { DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client, UploadPartCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export type R2Config = { accountId: string; accessKeyId: string; secretAccessKey: string; bucket: string; endpoint: string; pathStyle: boolean };
@@ -185,4 +185,34 @@ export async function r2Probe(cfg: R2Config): Promise<{ ok: true; ms: number } |
   } catch (e) {
     return { ok: false, ms: Date.now() - t, error: r2ErrorInfo(e, cfg) };
   }
+}
+
+// ------------------------------------------------------------------ multipart uploads (rendered videos)
+/** Part size for a rendered MP4 sent straight to R2 (S3 needs ≥ 5 MiB per part except the last; ≤ 10,000 parts). */
+export const VIDEO_PART_BYTES = 16 * 1024 * 1024;
+/** A sane ceiling for one episode video (the social platforms' own limits are far below this). */
+export const VIDEO_MAX_BYTES = 4 * 1024 * 1024 * 1024;
+export const videoPartCount = (size: number) => Math.max(1, Math.ceil(size / VIDEO_PART_BYTES));
+
+/** Starts a multipart upload of a key; returns its upload id. */
+export async function r2StartMultipart(cfg: R2Config, key: string, contentType: string): Promise<string> {
+  const r = await r2Client(cfg).send(new CreateMultipartUploadCommand({ Bucket: cfg.bucket, Key: key, ContentType: contentType, CacheControl: "max-age=3600" }));
+  if (!r.UploadId) throw new Error("R2 returned no upload id.");
+  return r.UploadId;
+}
+
+/** A presigned PUT URL for one part (1-based) of a multipart upload. */
+export function presignUploadPart(cfg: R2Config, key: string, uploadId: string, partNumber: number, seconds: number = 6 * 3600): Promise<string> {
+  return getSignedUrl(r2Client(cfg), new UploadPartCommand({ Bucket: cfg.bucket, Key: key, UploadId: uploadId, PartNumber: partNumber }), { expiresIn: clampExpiry(seconds) });
+}
+
+/** Joins the uploaded parts (in order, with the ETags R2 answered each PUT with) into the object. */
+export async function r2CompleteMultipart(cfg: R2Config, key: string, uploadId: string, etags: string[]): Promise<void> {
+  await r2Client(cfg).send(
+    new CompleteMultipartUploadCommand({ Bucket: cfg.bucket, Key: key, UploadId: uploadId, MultipartUpload: { Parts: etags.map((ETag, i) => ({ ETag, PartNumber: i + 1 })) } }),
+  );
+}
+
+export async function r2AbortMultipart(cfg: R2Config, key: string, uploadId: string): Promise<void> {
+  await r2Client(cfg).send(new AbortMultipartUploadCommand({ Bucket: cfg.bucket, Key: key, UploadId: uploadId }));
 }

@@ -2,7 +2,29 @@ import "server-only";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHmac } from "node:crypto";
-import { isR2NotFound, PRESIGN, presignGet, presignPut, r2Config, r2Delete, r2ErrorInfo, r2Get, r2Head, r2Key, r2List, r2Probe, r2Put, type R2Config } from "./r2";
+import {
+  isR2NotFound,
+  PRESIGN,
+  presignGet,
+  presignPut,
+  presignUploadPart,
+  r2AbortMultipart,
+  r2CompleteMultipart,
+  r2Config,
+  r2Delete,
+  r2ErrorInfo,
+  r2Get,
+  r2Head,
+  r2Key,
+  r2List,
+  r2Probe,
+  r2Put,
+  r2StartMultipart,
+  VIDEO_MAX_BYTES,
+  VIDEO_PART_BYTES,
+  videoPartCount,
+  type R2Config,
+} from "./r2";
 
 // Private file storage for recordings, renders, studio assets and custom assets.
 // Production with R2_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_BUCKET_NAME: Cloudflare R2 (one private
@@ -454,4 +476,51 @@ export async function writeLocalUpload(objectPath: string, exp: number, sig: str
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, Buffer.from(data));
   return true;
+}
+
+// ------------------------------------------------------------------ rendered episode videos
+/** Supabase Storage's per-file limit on the Free plan (the old path: 4 MB parts through the app, joined in memory). */
+export const APP_VIDEO_MAX_BYTES = 49 * 1024 * 1024;
+
+export type VideoUploadPlan =
+  | { mode: "r2"; path: string; uploadId: string; partBytes: number; urls: string[] }
+  | { mode: "app"; path: string; maxBytes: number; reason: string };
+
+/**
+ * How the worker uploads a rendered MP4 of `size` bytes to `objectPath` (in the recordings area): on R2, straight to
+ * the bucket as an S3 multipart upload (presigned part URLs: no size cap below 4 GB, no 4.5 MB Vercel bodies, no
+ * in-memory join); otherwise through the app in 4 MB parts, capped at Supabase's 49 MB, with the reason R2 wasn't used.
+ */
+export async function startVideoUpload(objectPath: string, size: number): Promise<VideoUploadPlan> {
+  if (!Number.isFinite(size) || size <= 0) throw new Error("The video size is missing.");
+  const cfg = r2();
+  if (cfg && (!canFallBack() || (await r2Reachable(cfg)))) {
+    if (size > VIDEO_MAX_BYTES) throw new Error(`The video is ${(size / 1e9).toFixed(1)} GB; the limit is 4 GB.`);
+    const key = r2Key(BUCKET, objectPath);
+    try {
+      const uploadId = await r2StartMultipart(cfg, key, "video/mp4");
+      const urls = await Promise.all(Array.from({ length: videoPartCount(size) }, (_, i) => presignUploadPart(cfg, key, uploadId, i + 1)));
+      return { mode: "r2", path: objectPath, uploadId, partBytes: VIDEO_PART_BYTES, urls };
+    } catch (e) {
+      if (!canFallBack()) throw e;
+      r2Failed("multipart start", e, cfg);
+    }
+  }
+  const why = local() ? "local storage driver" : !r2Config() ? "R2 is not configured" : `R2 is unavailable${r2LastError ? ` (${r2LastError.name}${r2LastError.status ? ` HTTP ${r2LastError.status}` : ""}: ${r2LastError.message})` : ""}`;
+  return { mode: "app", path: objectPath, maxBytes: APP_VIDEO_MAX_BYTES, reason: why };
+}
+
+/** Joins an R2 multipart video upload (the worker's part ETags, in order). */
+export async function finishVideoUpload(objectPath: string, uploadId: string, etags: string[]): Promise<void> {
+  const cfg = r2Config();
+  if (!cfg) throw new Error("R2 is not configured.");
+  const key = r2Key(BUCKET, objectPath);
+  await r2CompleteMultipart(cfg, key, uploadId, etags);
+  inR2.set(key, Date.now() + 5 * 60_000);
+}
+
+/** Abandons an R2 multipart video upload (its parts are discarded). */
+export async function abortVideoUpload(objectPath: string, uploadId: string): Promise<void> {
+  const cfg = r2Config();
+  if (cfg) await r2AbortMultipart(cfg, r2Key(BUCKET, objectPath), uploadId).catch(() => {});
 }

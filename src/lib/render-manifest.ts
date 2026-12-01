@@ -73,3 +73,10 @@ export function serverError(where: string, err: unknown, status = 500): Response
   console.error(`[${where}]`, err instanceof Error ? err.stack ?? message : message);
   return Response.json({ error: `${where}: ${message}` }, { status });
 }
+
+/** A new episode video's storage path: "<episode>/video/v<script version>-<ISO time>.mp4". */
+export const videoPath = (episodeId: string, version: number, at = new Date()) => `${episodeId}/video/v${version}-${at.toISOString().replace(/[:.]/g, "-")}.mp4`;
+
+/** The episode video path an R2 multipart upload must finish on (the shape /video/start hands out). */
+export const isVideoPath = (episodeId: string, p: unknown): p is string =>
+  typeof p === "string" && p.startsWith(`${episodeId}/video/v`) && /^[0-9a-f-]{36}\/video\/v\d+-[0-9TZ-]+\.mp4$/.test(p);

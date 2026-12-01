@@ -296,31 +296,76 @@ log(`done: ${out} (${(size / 1e6).toFixed(1)} MB, ${(durationMs / 1000).toFixed(
 
 if (upload) {
   await slotReport("uploading", 95, "Uploading MP4 & queueing posts...", { force: true });
-  // Vercel caps request bodies at 4.5 MB: send 4 MB parts, then ask the app to join them.
-  log("uploading to the app…");
   const bytes = readFileSync(out);
-  const id = crypto.randomUUID();
-  const PART = 4 * 1024 * 1024;
-  const parts = Math.ceil(bytes.length / PART);
-  for (let n = 0; n < parts; n++) {
-    progress(93 + (6 * n) / parts, "Uploading the video");
-    await post(`/api/render/${episodeId}/video/part?upload=${id}&n=${n}`, bytes.subarray(n * PART, (n + 1) * PART), "application/octet-stream");
-    log(`  part ${n + 1}/${parts}`);
+  // ask the app how: straight to R2 (multipart, presigned part URLs) or, without R2, through the app in 4 MB parts
+  // (Vercel caps request bodies at 4.5 MB; ≤ 49 MB). An older app without /video/start answers 404: the app path.
+  let plan: { mode: "r2"; path: string; uploadId: string; partBytes: number; urls: string[] } | { mode: "app"; reason?: string };
+  try {
+    plan = JSON.parse(await post(`/api/render/${episodeId}/video/start`, JSON.stringify({ size: bytes.length }), "application/json"));
+  } catch (err) {
+    if (!(err instanceof HttpError && err.status === 404)) throw err;
+    plan = { mode: "app", reason: "the app has no /video/start yet" };
   }
-  const done = await post(`/api/render/${episodeId}/video/complete`, JSON.stringify({ upload: id, parts, durationMs }), "application/json");
-  log(`uploaded: ${done}`);
+  if (plan.mode === "r2") {
+    log(`uploading straight to R2 (${plan.urls.length} part${plan.urls.length === 1 ? "" : "s"} of ${(plan.partBytes / 1048576).toFixed(0)} MB)…`);
+    const etags: string[] = [];
+    for (const [n, url] of plan.urls.entries()) {
+      progress(93 + (6 * n) / plan.urls.length, "Uploading the video");
+      etags.push(await putPart(url, bytes.subarray(n * plan.partBytes, (n + 1) * plan.partBytes), n + 1));
+      log(`  part ${n + 1}/${plan.urls.length}`);
+    }
+    const done = await post(`/api/render/${episodeId}/video/complete`, JSON.stringify({ mode: "r2", path: plan.path, uploadId: plan.uploadId, etags, size: bytes.length, durationMs }), "application/json");
+    log(`uploaded: ${done}`);
+  } else {
+    log(`uploading to the app${plan.reason ? ` (${plan.reason})` : ""}…`);
+    const id = crypto.randomUUID();
+    const PART = 4 * 1024 * 1024;
+    const parts = Math.ceil(bytes.length / PART);
+    for (let n = 0; n < parts; n++) {
+      progress(93 + (6 * n) / parts, "Uploading the video");
+      await post(`/api/render/${episodeId}/video/part?upload=${id}&n=${n}`, bytes.subarray(n * PART, (n + 1) * PART), "application/octet-stream");
+      log(`  part ${n + 1}/${parts}`);
+    }
+    const done = await post(`/api/render/${episodeId}/video/complete`, JSON.stringify({ upload: id, parts, durationMs }), "application/json");
+    log(`uploaded: ${done}`);
+  }
 }
+
+class HttpError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+  }
+}
+/** Worth another try: no answer at all, a timeout, a 5xx, 408 or 429. A 4xx (a refused upload, a bad request) is final. */
+const retryable = (err: unknown) => !(err instanceof HttpError) || err.status >= 500 || err.status === 408 || err.status === 429;
 
 async function post(url: string, body: Buffer | string, type: string) {
   for (let attempt = 1; ; attempt++) {
     try {
       const res = await fetch(`${base}${url}`, { method: "POST", headers: { ...auth, "Content-Type": type }, body: typeof body === "string" ? body : new Uint8Array(body), signal: AbortSignal.timeout(120_000) });
-      if (!res.ok) throw new Error(`POST ${url} → ${res.status} ${(await res.text()).slice(0, 300)}`);
+      if (!res.ok) throw new HttpError(`POST ${url} → ${res.status} ${(await res.text()).slice(0, 300)}`, res.status);
       return res.text();
     } catch (err) {
-      if (attempt >= 4) throw err;
+      if (attempt >= 4 || !retryable(err)) throw err;
       log(`retrying ${url} (${err instanceof Error ? err.message : err})`);
       await new Promise((r) => setTimeout(r, attempt * 2000));
+    }
+  }
+}
+
+/** PUTs one part of an R2 multipart upload to its presigned URL; returns the part's ETag (retried like post()). */
+async function putPart(url: string, body: Buffer, n: number): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(url, { method: "PUT", body: new Uint8Array(body), signal: AbortSignal.timeout(300_000) });
+      if (!res.ok) throw new HttpError(`PUT part ${n} → ${res.status} ${(await res.text()).slice(0, 300)}`, res.status);
+      const etag = res.headers.get("etag");
+      if (!etag) throw new Error(`PUT part ${n}: R2 sent no ETag (check the bucket's CORS "ExposeHeaders: ETag" if this runs in a browser)`);
+      return etag;
+    } catch (err) {
+      if (attempt >= 4 || !retryable(err)) throw err;
+      log(`retrying part ${n} (${err instanceof Error ? err.message : err})`);
+      await new Promise((r) => setTimeout(r, attempt * 3000));
     }
   }
 }
