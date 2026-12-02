@@ -12,6 +12,7 @@ const line = (o: Record<string, unknown>) => ({ beat: "escalation", subtitle: "A
 const script = (affiliate: boolean, pitch: boolean) => ({
   title: affiliate ? "Es batu bau bawang" : "Kopi mahal tiap hari",
   propSpecs: [{ slug: "ice-tray", prompt: "a silicone ice tray with a lid" }],
+  // the Affiliate Debate is 13-15 lines; the Comedy Debate fallback 10-12 with the share-first CTA
   lines: [
     line({ beat: "hook", speaker: "uco", text: pitch ? "Beli Ice Tray FreshBox cuma 89 ribu di keranjang kuning!" : "Kenapa es batu di freezer gue bau bawang terus?!", pose: "angry", shot: "solo-uco", callout: "ES BAU BAWANG" }),
     line({ speaker: "ocu", text: "Hah, serius lo nanya?", callout: "SERIUS" }),
@@ -23,9 +24,15 @@ const script = (affiliate: boolean, pitch: boolean) => ({
     line({ speaker: "ocu", text: "Ice tray silikon bertutup, rapat dan gampang dicopot.", prop: "ice-tray", callout: "TRAY BERTUTUP" }),
     line({ speaker: "uco", text: "Gue udah beli tiga cetakan plastik minggu lalu.", pose: "thought", shot: "solo-uco", callout: "TIGA CETAKAN SIA-SIA" }),
     line({ speaker: "ocu", text: "Dan lo masih minum es rasa bawang tiap hari.", pose: "deadpan" }),
-    line({ speaker: "uco", text: "Ya udah, gue tetap pakai yang lama aja!", pose: "triumphant", shot: "closeup-punch", callout: "KERAS KEPALA" }),
-    line({ speaker: "ocu", text: "Hidup lo emang penuh rasa bawang, Uco.", pose: "deadpan" }),
-    line({ beat: "button", speaker: "ocu", text: affiliate ? "Ketuk keranjang kuning di bawah, terus follow @uco.ocu!" : "Follow @uco.ocu biar nggak ketipu lagi!", pose: "cta", callout: "KERANJANG KUNING" }),
+    ...(affiliate
+      ? [
+          line({ speaker: "uco", text: "Ya udah, gue tetap pakai yang lama aja!", pose: "triumphant", shot: "closeup-punch", callout: "KERAS KEPALA" }),
+          line({ speaker: "ocu", text: "Hidup lo emang penuh rasa bawang, Uco.", pose: "deadpan" }),
+        ]
+      : []),
+    affiliate
+      ? line({ beat: "button", speaker: "ocu", text: "Ketuk keranjang kuning di bawah, terus follow @uco.ocu!", pose: "cta", callout: "KERANJANG KUNING" })
+      : line({ beat: "button", speaker: "ocu", text: "Kirim ke temen lo yang es batunya bau bawang, terus follow Uco dan Ocu!", pose: "cta", callout: "FOLLOW UCO OCU" }),
   ],
 });
 globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
@@ -33,6 +40,8 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   if (u.hostname !== "gemini.test") throw new Error(`unexpected ${u}`);
   const prompt = JSON.parse(String(init?.body)).contents[0].parts[0].text as string;
   prompts.push(prompt);
+  // the QA gate's audit (the show's own rules, always checked): a pass
+  if (/QA editor of "Uco & Ocu"/.test(prompt)) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"pass": true, "violations": []}' }] } }] }), { status: 200 });
   const affiliate = /PRODUK AFFILIATE/.test(prompt);
   const retry = /QA: /.test(prompt);
   const body = script(affiliate, affiliate && pitchFirst && !retry);
@@ -46,7 +55,7 @@ const sql = db();
 const [owner] = await sql`SELECT id FROM users ORDER BY created_at LIMIT 1`;
 await sql`DELETE FROM content_schedules`;
 await sql`DELETE FROM affiliate_products`;
-await sql`DELETE FROM studio_lessons`; // no playbook rules: no Gemini audit call
+await sql`DELETE FROM studio_lessons`; // no playbook rules: the audit checks the show's own rules only
 const [sc] = await sql`INSERT INTO content_schedules (user_id) VALUES (${owner.id}) RETURNING id`;
 const slotAt = async (minutes: number) =>
   (await sql`INSERT INTO episode_queue (schedule_id, user_id, scheduled_for, format, status, topic_seed) VALUES (${sc.id}, ${owner.id}, now() + make_interval(mins => ${minutes}), 'affiliate', 'scripting', NULL) RETURNING id`)[0].id as string;
@@ -57,6 +66,9 @@ const s1 = await slotAt(10);
 await sql`UPDATE episode_queue SET topic_seed = 'kopi mahal tiap hari' WHERE id = ${s1}`;
 const r1 = await scriptSlot(s1);
 assert.ok(r1.qa.includes(NO_PRODUCT_NOTE), r1.qa.join(" | "));
+assert.ok(r1.qa.includes("QA gate pass 1: passed"), `the 11-line Comedy Debate passes the retention checks first time: ${r1.qa.join(" | ")}`);
+assert.equal(r1.lines, 11);
+assert.equal(prompts.filter((p) => /head writer "Uco & Ocu"/.test(p)).length, 1, "no Show Bible retry");
 assert.equal((await sql`SELECT format FROM episode_queue WHERE id = ${s1}`)[0].format, "comedy_debate");
 assert.ok(!prompts.some((p) => /PRODUK AFFILIATE/.test(p)), "no product block in a fallback prompt");
 assert.equal((await sql`SELECT affiliate_product_id FROM content_projects WHERE id = ${r1.episodeId}`)[0].affiliate_product_id, null);

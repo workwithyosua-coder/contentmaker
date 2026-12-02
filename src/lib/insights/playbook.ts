@@ -99,7 +99,7 @@ export function playbookBlock(p: PlaybookInput): string {
  */
 export const SHOW_BIBLE_GUARDRAIL = `HARD RULES (never write a rule that contradicts these; leave such a pattern out):
 - The characters are always called "Uco" and "Ocu" in full. Never shorten either name (no "Cu", "Co", "U", "O" or any nickname).
-- A script is 12 to 16 lines including the outro CTA. Never ask for fewer than 12 or more than 16 lines.
+- A script is 10 to 16 lines including the outro CTA, by format: Comedy Debate 10-12, Koran Kinetik 12-14, others up to 16. Never ask for fewer than 10 or more than 16 lines.
 - A thought bubble is a silent inner monologue: nobody hears it, answers it, or reacts to it, and it is never read aloud to the other character.
 - Uco and Ocu alternate (never 3 lines in a row by one speaker) and the episode ends with the outro CTA.`;
 
@@ -113,7 +113,7 @@ export function showBibleViolation(rule: string): string | null {
   if (/(^|[^\p{L}])(cu|co)([^\p{L}]|$)/iu.test(r) || /\b(nickname|shorten(ed)? (his|their|the) name)/i.test(r)) return "shortens Uco / Ocu";
   for (const m of r.matchAll(new RegExp(`${NUM}(?:\\s*(?:-|to|or)\\s*${NUM})?\\s+(?:rapid[- ]fire\\s+)?(?:dialogue\\s+)?lines?`, "gi"))) {
     const nums = [m[1], m[2]].filter(Boolean).map(asNum).filter((n) => Number.isFinite(n));
-    if (nums.some((n) => n < 12 || n > 16)) return "line count outside 12-16";
+    if (nums.some((n) => n < 10 || n > 16)) return "line count outside 10-16";
   }
   if (/thought[- ]?bubble|inner (monologue|thought)|\bthoughts?\b/i.test(r) && /\b(answer|answers|respond|responds|reply|replies|react|reacts|hear|hears|heard|aloud|out loud|overhear)/i.test(r)) return "breaks the silent thought rule";
   return null;
