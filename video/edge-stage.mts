@@ -15,6 +15,7 @@ import { FPS } from "./src/types.ts";
 import { LEAD_IN, TRIM, fades } from "./src/audioChain.ts";
 import { cutAt, speechEnd } from "./audio-tail.mts";
 import { assertSpokenOnly } from "../src/lib/voice/acting.ts";
+import { TAKE_MIME, mp3EncodeArgs, takeExtOf } from "../src/lib/takeFormat.ts";
 
 type Job = { lineIndex: number; speaker: "uco" | "ocu"; text: string; rate: string; pitch: string; pose: string; leadIn: boolean };
 type Post = <T>(path: string, body?: Record<string, unknown>) => Promise<T>;
@@ -84,13 +85,18 @@ export async function edgeStage(p: { slotId: string; post: Post; log: (s: string
     const speech = speechBounds(env, env.length);
     if (!env.some((v) => v > 0.2)) throw new Error(`Edge TTS line ${n} came back silent.`);
     const seconds = env.length / FPS;
-    const up = await p.post<{ skip: true } | { skip: false; url: string; path: string }>(`slots/${p.slotId}/edge-upload`, { lineIndex: j.lineIndex });
+    const up = await p.post<{ skip: true } | { skip: false; url: string; path: string }>(`slots/${p.slotId}/edge-upload`, { lineIndex: j.lineIndex, ext: "mp3" });
     if (up.skip) {
       p.log(`line ${n}: got a take meanwhile, kept it`);
       continue;
     }
     const base = process.env.APP_URL ?? "https://contentmaker-lime.vercel.app";
-    const put = await fetch(new URL(up.url, base), { method: "PUT", headers: { "Content-Type": "audio/wav", "x-upsert": "true" }, body: readFileSync(wav) });
+    // the stored take: a 128 kbps MP3 of the finished WAV (trimmed, levelled, envelope already measured); an app from
+    // before MP3 takes hands back a .wav path, which gets the WAV
+    const ext = takeExtOf(up.path);
+    const file = ext === "mp3" ? wav.replace(/\.wav$/, ".mp3") : wav;
+    if (ext === "mp3") ffmpeg(...mp3EncodeArgs(wav, file));
+    const put = await fetch(new URL(up.url, base), { method: "PUT", headers: { "Content-Type": TAKE_MIME[ext], "x-upsert": "true" }, body: readFileSync(file) });
     if (!put.ok) throw new Error(`Upload of line ${n} failed (${put.status}).`);
     const done = await p.post<{ stored: boolean }>(`slots/${p.slotId}/edge-finish`, { lineIndex: j.lineIndex, path: up.path, durationMs: Math.round(seconds * 1000) });
     if (done.stored) voiced++;

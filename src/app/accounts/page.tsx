@@ -7,7 +7,6 @@ import { Card, PLATFORM_LABEL, PlatformDot } from "@/components/ui";
 import { db } from "@/lib/db";
 import { getDriveConnection } from "@/lib/drive";
 import { metaConfigured } from "@/lib/platforms/meta";
-import { tiktokConfigured } from "@/lib/platforms/tiktok";
 import { youtubeConfigured } from "@/lib/platforms/youtube";
 import { getOwner } from "@/lib/queries";
 import { StudioAssetsPanel } from "@/components/studio-assets";
@@ -30,11 +29,6 @@ export default function AccountsPage(props: PageProps<"/accounts">) {
 }
 
 const MESSAGES: Record<string, string> = {
-  tiktok_not_configured: "TikTok keys are missing: add TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET in Vercel, then redeploy.",
-  tiktok_denied: "TikTok connection was cancelled.",
-  tiktok_state: "The TikTok login expired or didn't match. Please try again.",
-  tiktok_connect: "TikTok connection failed. Check that your account is a sandbox target user and try again.",
-  tiktok_sync: "TikTok connected, but importing your videos failed. See the error under the account.",
   meta_not_configured: "Meta keys are missing: add META_APP_ID, META_APP_SECRET and META_LOGIN_CONFIG_ID in Vercel, then redeploy.",
   meta_denied: "Facebook connection was cancelled.",
   meta_state: "The Facebook login expired or didn't match. Please try again.",
@@ -53,7 +47,9 @@ const MESSAGES: Record<string, string> = {
   no_owner: "No user found in the database.",
 };
 
-const PLATFORMS = ["tiktok", "instagram", "facebook", "youtube"] as const;
+// The platforms the app logs in to. TikTok is hand-off only (its API doesn't allow a personal studio app to post), so
+// it has no login here; a TikTok account row left from before is ignored, its stored tokens unused.
+const PLATFORMS = ["instagram", "facebook", "youtube"] as const;
 
 type AccountRow = {
   id: string;
@@ -88,12 +84,11 @@ async function AccountsList({ searchParams }: { searchParams: PageProps<"/accoun
   const real = accounts.filter((a) => !a.external_account_id.startsWith("demo-"));
   const demo = accounts.filter((a) => a.external_account_id.startsWith("demo-"));
   const configured: Record<string, boolean> = {
-    tiktok: tiktokConfigured(),
     instagram: metaConfigured(),
     facebook: metaConfigured(),
     youtube: youtubeConfigured(),
   };
-  const connectPath: Record<string, string> = { tiktok: "tiktok", instagram: "meta", facebook: "meta", youtube: "youtube" };
+  const connectPath: Record<string, string> = { instagram: "meta", facebook: "meta", youtube: "youtube" };
 
   const connectedMsg =
     typeof sp.connected === "string"
@@ -157,6 +152,19 @@ async function AccountsList({ searchParams }: { searchParams: PageProps<"/accoun
               </li>
             );
           })}
+          <li className="py-3" data-tiktok-handoff-row>
+            <div className="flex items-center justify-between gap-3">
+              <PlatformDot platform="tiktok" />
+              <span className="text-xs text-muted">Hand-off only, no login</span>
+            </div>
+            <p className="mt-2 text-xs text-muted">
+              Post TikTok from an episode or a Schedule slot: Download MP4, Copy caption, Copy pinned comment. Log its views on{" "}
+              <a href="/insights#tiktok-metrics" className="text-link underline underline-offset-2">
+                Insights
+              </a>
+              .
+            </p>
+          </li>
         </ul>
         <p className="mt-3 text-xs text-muted">Stats refresh once a day, and right after the app publishes a post. Use “Sync now” for an immediate update. The dashboard
           counts videos only, from each account’s “Count posts from” date.</p>

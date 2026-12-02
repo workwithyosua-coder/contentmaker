@@ -1,6 +1,8 @@
 // Harness for tests/unit/r2-storage.test.mts (run with --conditions=react-server, since storage.ts is server-only).
 // Starts a fake S3 (R2) and a fake Supabase Storage on one local server, drives the real storage.ts through every
-// mode, and prints one JSON report. MODE=supabase: no R2 env; MODE=r2: R2 configured (with the Supabase fallback).
+// mode, and prints one JSON report. MODE=supabase: no R2 env; MODE=r2: R2 configured (with the Supabase fallback);
+// MODE=r2strict: R2 configured, Supabase keys still set, R2_STRICT_MODE=true; MODE=strictnor2: R2_STRICT_MODE=true
+// with no R2_* (a misconfiguration: it must refuse, never quietly use Supabase).
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -113,10 +115,61 @@ const server = http.createServer((req, res) => {
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const mode = process.env.MODE;
-Object.assign(process.env, { SUPABASE_URL: base, SUPABASE_SECRET_KEY: "supa-secret", STORAGE_DRIVER: "" });
-if (mode === "r2" || mode === "r2broken") Object.assign(process.env, { R2_ACCOUNT_ID: "acct123", R2_ACCESS_KEY_ID: "AKIDTEST", R2_SECRET_ACCESS_KEY: "secret", R2_BUCKET_NAME: "media", R2_ENDPOINT: base });
+Object.assign(process.env, { SUPABASE_URL: base, SUPABASE_SECRET_KEY: "supa-secret", STORAGE_DRIVER: "", R2_STRICT_MODE: mode === "r2strict" || mode === "strictnor2" ? "true" : "" });
+if (mode === "r2" || mode === "r2broken" || mode === "r2strict") Object.assign(process.env, { R2_ACCOUNT_ID: "acct123", R2_ACCESS_KEY_ID: "AKIDTEST", R2_SECRET_ACCESS_KEY: "secret", R2_BUCKET_NAME: "media", R2_ENDPOINT: base });
 
 const S = await import("../../src/lib/storage.ts");
+if (mode === "r2strict") {
+  // every lookup goes straight to R2: no Supabase call at all, no HEAD before signing, no Supabase delete
+  const text = (b: ArrayBuffer | null) => (b ? Buffer.from(b).toString() : null);
+  await S.putObject("new-episode/line-01.webm", new TextEncoder().encode("new take").buffer, "audio/webm");
+  const heads = () => calls.filter((c) => c.startsWith("r2 HEAD")).length;
+  const headsBefore = heads();
+  const newSigned = await S.signedUrl("new-episode/line-01.webm", 7200);
+  const oldSigned = await S.signedUrl("old-episode/line-01.webm", 3600);
+  const headsWhileSigning = heads() - headsBefore;
+  const report = {
+    mode: S.storageMode(),
+    driver: S.storageDriver(),
+    health: await S.r2Health(),
+    newSigned,
+    oldSigned,
+    headsWhileSigning,
+    newBytes: text(await S.getObject("new-episode/line-01.webm")),
+    oldBytes: text(await S.getObject("old-episode/line-01.webm")),
+    oldSize: await S.objectSize("old-episode/line-01.webm"),
+    uploadUrl: await S.signedUploadUrl("sprites/uco-angry-open.png", "studio-assets", true),
+    redirectOld: await S.publicRedirect("studio-assets", "sprites/uco-angry-closed.png"),
+    publicUrl: S.publicObjectUrl("props/sate.png", "custom-assets", "https://app.example"),
+    list: (await S.listObjectInfo("sprites", "studio-assets")).map((o) => o.name),
+    calls,
+    supabaseStillHasOld: false,
+  };
+  await S.deleteObjects(["sprites/uco-angry-closed.png"], "studio-assets");
+  report.supabaseStillHasOld = supa.has("studio-assets/sprites/uco-angry-closed.png");
+  report.calls = calls;
+  console.log(JSON.stringify(report));
+  server.close();
+  process.exit(0);
+}
+if (mode === "strictnor2") {
+  const errors: Record<string, string | null> = {};
+  const attempt = async (k: string, f: () => Promise<unknown> | unknown) => {
+    try {
+      await f();
+      errors[k] = null;
+    } catch (e) {
+      errors[k] = e instanceof Error ? e.message : String(e);
+    }
+  };
+  await attempt("put", () => S.putObject("x/line.webm", new ArrayBuffer(1), "audio/webm"));
+  await attempt("get", () => S.getObject("old-episode/line-01.webm"));
+  await attempt("sign", () => S.signedUrl("old-episode/line-01.webm"));
+  await attempt("publicUrl", () => S.publicObjectUrl("props/sate.png", "custom-assets"));
+  console.log(JSON.stringify({ mode: S.storageMode(), errors, calls }));
+  server.close();
+  process.exit(0);
+}
 if (mode === "r2broken") {
   // every call must still work (through Supabase), and the health check must show the real, sanitized error
   const health = await S.r2Health();
@@ -137,7 +190,7 @@ if (mode === "r2broken") {
   server.close();
   process.exit(0);
 }
-const out: Record<string, unknown> = { driver: S.storageDriver() };
+const out: Record<string, unknown> = { driver: S.storageDriver(), mode: S.storageMode() };
 const text = (b: ArrayBuffer | null) => (b ? Buffer.from(b).toString() : null);
 
 // a new upload, and reading it back

@@ -6,12 +6,13 @@
 // loudness (ffmpeg) → measure loudness per frame for the mouth movement → render with Remotion → upload.
 // Needs ffmpeg/ffprobe and a Chromium (CHROME_PATH, or Remotion downloads its own).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import { KORAN_COMPOSITION, styleById, themeFor } from "./src/styles/registry.ts";
+import { MP4_ENCODING, moovFirst, withTune } from "./src/encoding.ts";
 import { cpSync } from "node:fs";
 import { writeAssetManifest } from "../scripts/asset-manifest.mts";
 import { FPS, cueTotalFrames, type AssetUrls, type EpisodeProps, type ManifestLine } from "./src/types.ts";
@@ -282,12 +283,18 @@ log(`rendering ${composition.durationInFrames} frames at ${composition.width}x${
 let last = -1;
 await slotReport("rendering", 75, "Rendering video (0%)", { force: true });
 // --reuse: upload the MP4 from a previous run instead of rendering again
+// H.264 at CRF 23 capped at 3.5 Mbps, tuned for animation, AAC 128k (src/encoding.ts): ~3.5 Mbps instead of ~4.6,
+// with the moov index first ("fast start") for the platform uploads
 if (!(args.includes("--reuse") && existsSync(out))) await renderMedia({
   composition,
   serveUrl,
-  codec: "h264",
-  crf: 23,
-  audioBitrate: "192k",
+  codec: MP4_ENCODING.codec,
+  crf: MP4_ENCODING.crf,
+  encodingMaxRate: MP4_ENCODING.encodingMaxRate,
+  encodingBufferSize: MP4_ENCODING.encodingBufferSize,
+  x264Preset: MP4_ENCODING.x264Preset,
+  ffmpegOverride: ({ args: ff }) => withTune(ff),
+  audioBitrate: MP4_ENCODING.audioBitrate,
   outputLocation: out,
   inputProps: renderProps,
   browserExecutable,
@@ -304,6 +311,14 @@ if (!(args.includes("--reuse") && existsSync(out))) await renderMedia({
     void slotReport("rendering", r.percent, r.detail);
   },
 });
+// fast start: Remotion writes it; checked here anyway (a file with the index at the end is remuxed, no re-encode)
+const head = readFileSync(out).subarray(0, 1 << 20);
+if (moovFirst(head) !== true) {
+  const moved = `${out}.faststart.mp4`;
+  ffmpeg("-i", out, "-c", "copy", "-movflags", "+faststart", moved);
+  renameSync(moved, out);
+  log("fast start: moved the MP4 index to the front");
+}
 const size = statSync(out).size;
 const durationMs = Math.round((composition.durationInFrames / FPS) * 1000);
 log(`done: ${out} (${(size / 1e6).toFixed(1)} MB, ${(durationMs / 1000).toFixed(1)} s)`);

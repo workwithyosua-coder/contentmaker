@@ -314,8 +314,10 @@ test("the TikTok hand-off card shows the pinned comment with its own copy button
   assert.match(card, /data-pinned-comment>\s*<p className="text-xs font-semibold">Pinned comment<\/p>/);
   assert.match(card, /data-copy-pinned[\s\S]{0,400}writeText\(s\.handoff!\.pinnedComment!\)[\s\S]{0,400}\{pinCopied \? "Copied" : "Copy pinned comment"\}/);
   assert.match(card, /className="btn btn-secondary"\s*data-copy-pinned/, "the same 44 px button as Copy caption");
+  // the episode page: the TikTok hand-off (Cleanup PR B) carries the pinned comment and its copy button
   const page = read("src/app/create/[id]/page.tsx");
-  assert.match(page, /data-tiktok-pinned>[\s\S]{0,300}<CopyPinnedComment text=\{pubProject\.platform_captions\.tiktok\.pinned_comment\} \/>/);
+  assert.match(page, /<TikTokHandOff[\s\S]{0,400}pinnedComment=\{pubProject\.platform_captions\.tiktok\?\.pinned_comment\?\.trim\(\) \|\| null\}/);
+  assert.match(read("src/components/tiktok-handoff.tsx"), /data-tiktok-pinned>[\s\S]{0,300}<CopyPinnedComment text=\{pinnedComment\} \/>/);
 });
 
 // ------------------------------------------------------------------ 4. /insights Share % and the Pattern Analyst
@@ -422,10 +424,13 @@ test("the diff adds no Anthropic call or import, no migration and no new secret"
   assert.ok(added.length > 0, "the diff is visible");
   const ai = added.filter((l) => /@anthropic-ai|api\.anthropic\.com|ANTHROPIC_API_KEY|claude-(opus|sonnet|haiku|fable)|from ["'][^"']*agents\//i.test(l));
   assert.deepEqual(ai, [], "no Anthropic in the added code");
-  // the Affiliate feature flag (src/lib/flags.ts) is the one allowed new variable: a non-secret on / off switch
-  const FLAGS = /process\.env\.(NEXT_PUBLIC_ENABLE_AFFILIATE|ENABLE_AFFILIATE)\b/g;
-  const secrets = added.filter((l) => /process\.env\.|secrets\.[A-Z_]+/.test(l.replace(FLAGS, "")));
-  assert.deepEqual(secrets, [], "no new environment variable or secret");
+  // no new environment variable or secret: every name the added lines read is one the base already reads, or one of
+  // the non-secret on / off switches asked for (the Affiliate flag, R2 strict mode)
+  const FLAGS = new Set(["NEXT_PUBLIC_ENABLE_AFFILIATE", "ENABLE_AFFILIATE", "R2_STRICT_MODE"]);
+  const ENV_REF = /(?:process\.env|secrets)\.([A-Z][A-Z0-9_]*)/g;
+  const known = new Set([...git(["grep", "-h", "-o", "-E", "(process\\.env|secrets)\\.[A-Z][A-Z0-9_]*", base!, "--", "src", "scripts", "video", ".github"]).stdout.matchAll(ENV_REF)].map((m) => m[1]));
+  const fresh = added.flatMap((l) => [...l.matchAll(ENV_REF)].map((m) => m[1])).filter((n) => !known.has(n) && !FLAGS.has(n));
+  assert.deepEqual([...new Set(fresh)], [], "no new environment variable or secret");
   // dependencies may be removed (Cleanup PR A dropped the Anthropic SDK), never added
   const deps = (pkg: string) => {
     const j = JSON.parse(pkg) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };

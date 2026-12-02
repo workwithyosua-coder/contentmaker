@@ -73,7 +73,7 @@ const FIELDS = [
 export function TikTokForm({ episodes, action }: { episodes: { id: string; title: string }[]; action: (prev: ActionResult | null, form: FormData) => Promise<ActionResult> }) {
   const [state, submit, pending] = useActionState(action, null);
   return (
-    <details className="rounded-card border border-border" data-tiktok>
+    <details id="tiktok-metrics" className="scroll-mt-4 rounded-card border border-border" data-tiktok>
       <summary className="flex min-h-11 cursor-pointer items-center px-3 text-sm font-semibold">Log TikTok metrics</summary>
       <form action={submit} className="space-y-3 border-t border-border p-3">
         {episodes.length === 0 ? (

@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { QueueList, RuleEditor, SeedsForm, type SlotView } from "@/components/scheduler";
+import { OverdueSlots, QueueList, RuleEditor, SeedsForm, type SlotView } from "@/components/scheduler";
 import { Card } from "@/components/ui";
 import { getOwner } from "@/lib/queries";
 import { DEFAULT_RULE, normalizeRule } from "@/lib/scheduler";
-import { getSchedule, listQueue } from "@/lib/scheduler-server";
+import { getSchedule, listQueue, overdueCount } from "@/lib/scheduler-server";
 import { affiliateEnabled } from "@/lib/flags";
 import { ProductBank, type ProductView } from "@/components/affiliate/product-bank";
 import { listProducts, slotProducts } from "@/lib/affiliate/server";
@@ -76,6 +76,7 @@ async function ScheduleBody() {
     })),
   );
   const rule = schedule ? normalizeRule(schedule) : DEFAULT_RULE;
+  const overdue = await overdueCount(owner.id).catch(() => 0);
   const canRun = Boolean(process.env.GITHUB_DISPATCH_TOKEN?.trim());
   const { geminiConfigured } = await import("@/lib/voice/gemini");
   const geminiReady = geminiConfigured();
@@ -89,6 +90,7 @@ async function ScheduleBody() {
           <div className="space-y-4">
             <SeedsForm />
             {!canRun && <p className="text-sm text-muted">Run slot now needs GITHUB_DISPATCH_TOKEN in Vercel (the same token as Render video).</p>}
+            <OverdueSlots count={overdue} />
             <QueueList slots={slots} canRun={canRun} products={activeProducts} setSlotProduct={affiliate ? setSlotProductAction : undefined} />
           </div>
         </Card>

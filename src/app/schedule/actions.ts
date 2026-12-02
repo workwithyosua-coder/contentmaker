@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { getOwner } from "@/lib/queries";
-import { dispatchSlot, regenerateSlot, retrySlot, saveSchedule, setSeed, setSeeds } from "@/lib/scheduler-server";
+import { bumpOverdue, clearTopicDirection, dispatchSlot, regenerateSlot, retrySlot, saveSchedule, setSeed, setSeeds, skipOverdue } from "@/lib/scheduler-server";
+import { BUMP_HORIZON_DAYS } from "@/lib/scheduler";
 import type { ScheduleRule } from "@/lib/scheduler";
 
 // The Schedule page: the rule and the queue (seeds, run now, retry). Plain code, no AI.
@@ -87,6 +88,46 @@ export async function regenerateSlotAction(id: string): Promise<Result> {
     await dispatchSlot(o.id, id);
     revalidatePath("/schedule");
     return { ok: true, message: "Draft deleted. A fresh script is being written on GitHub now." };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Clear direction: the saved topic direction is removed at once (not only from the form). */
+export async function clearTopicDirectionAction(): Promise<Result> {
+  try {
+    const o = await owner();
+    await clearTopicDirection(o.id);
+    revalidatePath("/schedule");
+    return { ok: true, message: "Topic direction cleared. New topics follow the 8-pillar rotation." };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+const slots = (n: number) => `${n} overdue slot${n === 1 ? "" : "s"}`;
+
+/** Bump overdue to next window: overdue queued slots move to the next free windows, topics kept. */
+export async function bumpOverdueAction(): Promise<Result> {
+  try {
+    const o = await owner();
+    const { moved, leftOver } = await bumpOverdue(o.id);
+    revalidatePath("/schedule");
+    if (!moved && !leftOver) return { ok: true, message: "Nothing is overdue any more." };
+    if (!moved) return { ok: false, message: `No free window in the next ${BUMP_HORIZON_DAYS} days: ${slots(leftOver)} stayed where they were.` };
+    return { ok: true, message: `Moved ${slots(moved)} to the next free windows, topics kept.${leftOver ? ` ${leftOver} found no free window in the next ${BUMP_HORIZON_DAYS} days and stayed.` : ""}` };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Skip overdue slots: marked skipped, so turning on Auto-execute never makes them in a burst. */
+export async function skipOverdueAction(): Promise<Result> {
+  try {
+    const o = await owner();
+    const n = await skipOverdue(o.id);
+    revalidatePath("/schedule");
+    return { ok: true, message: n ? `Skipped ${slots(n)}. Retry on a card makes one after all.` : "Nothing is overdue any more." };
   } catch (e) {
     return fail(e);
   }

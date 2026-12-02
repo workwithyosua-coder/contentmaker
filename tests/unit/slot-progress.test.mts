@@ -6,17 +6,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ACTIVE_STAGES,
-  POLL_MS,
   ProgressThrottle,
   freshness,
   milestones,
   normalizeProgress,
   progressAt,
   renderProgress,
-  shouldPoll,
   stageRange,
 } from "../../src/lib/slotProgress.ts";
+import { POLL_MS, shouldPoll } from "../../src/lib/slotPolling.ts";
 import { progressReporter } from "../../video/slot-progress.mts";
 import { ROOT, pathTo } from "./importGraph.mts";
 
@@ -128,7 +126,7 @@ test("progress endpoint: RENDER_TOKEN first, a known stage, percent clamped to 0
   assert.doesNotMatch(fail, /progress_/, "failing keeps the last percent and stage");
   // queued / retried / regenerated slots reset; a manual run and the cron's claim start at "Starting GitHub worker..."
   assert.equal((srv.match(/progress_stage = 'starting', progress_detail = 'Starting GitHub worker\.\.\.'/g) ?? []).length, 3);
-  assert.equal((srv.match(/progress_percent = NULL, progress_stage = NULL, progress_detail = NULL, progress_updated_at = NULL/g) ?? []).length, 3, "retry, regenerate, and a refused dispatch");
+  assert.equal((srv.match(/progress_percent = NULL, progress_stage = NULL, progress_detail = NULL, progress_updated_at = NULL/g) ?? []).length, 4, "retry, regenerate, a refused dispatch, and Skip overdue slots");
   const sql = fs.readFileSync(path.join(ROOT, "db/migrations/019_slot_progress.sql"), "utf8");
   for (const c of ["progress_percent integer", "progress_stage text", "progress_detail text", "progress_updated_at timestamptz"]) assert.ok(sql.includes(c), c);
   assert.match(sql, /progress_percent BETWEEN 0 AND 100/);
@@ -150,20 +148,21 @@ test("the 5-step strip and freshness say where the pipeline is, and where it sto
 });
 
 test("polling: every 4 s only while a slot is running and the tab is visible; it stops when all are idle", () => {
+  // the full lifecycle (timers, requests, visibility) is in tests/unit/slot-polling.test.mts
   assert.equal(POLL_MS, 4000);
-  const slot = (progressStage: string | null, status = "scripting") => ({ progressStage, status });
-  for (const st of ACTIVE_STAGES) assert.equal(shouldPoll([slot(null, "queued"), slot(st)], "visible"), true, st);
-  assert.equal(shouldPoll([slot("starting", "queued")], "visible"), true, "Run slot now: waiting for GitHub");
-  assert.equal(shouldPoll([slot("rendering")], "hidden"), false, "paused while hidden");
-  assert.equal(shouldPoll([slot(null, "queued"), slot("done", "ready_to_post"), slot("rendering", "failed")], "visible"), false, "idle, done or failed: no polling");
-  assert.equal(shouldPoll([], "visible"), false);
-  // the queue list wires it: interval only while polling, visibility tracked, the light JSON endpoint behind the login
+  const now = Date.parse("2026-12-02T10:00:00Z");
+  const slot = (status: string, progressStage: string | null = null) => ({ id: status, status, progressStage, progressUpdatedAt: null });
+  for (const st of ["scripting", "voicing", "rendering"]) assert.equal(shouldPoll([slot("queued"), slot(st)], "visible", now), true, st);
+  assert.equal(shouldPoll([slot("rendering")], "hidden", now), false, "paused while hidden");
+  assert.equal(shouldPoll([slot("queued"), slot("ready_to_post", "done"), slot("failed", "rendering"), slot("published")], "visible", now), false, "idle, done or failed: no polling");
+  assert.equal(shouldPoll([], "visible", now), false);
+  // the queue list wires it: the status-only endpoint behind the login
   const ui = fs.readFileSync(path.join(ROOT, "src/components/scheduler.tsx"), "utf8");
-  assert.match(ui, /const polling = shouldPoll\(live, visible \? "visible" : "hidden"\);/);
-  assert.match(ui, /if \(!polling\) return;[\s\S]*?setInterval\(async \(\) => \{[\s\S]*?fetch\("\/api\/schedule\/queue"/);
-  assert.match(ui, /document\.addEventListener\("visibilitychange", read\)/);
+  assert.match(ui, /const polling = now !== null && shouldPoll\(live, visible \? "visible" : "hidden", now\);/);
+  assert.match(ui, /fetch\(`\/api\/schedule\/status\?ids=\$\{ids\.join\(","\)\}`/);
+  assert.match(ui, /document\.addEventListener\("visibilitychange", onVisibility\)/);
   const proxy = fs.readFileSync(path.join(ROOT, "src/proxy.ts"), "utf8");
-  assert.doesNotMatch(proxy, /api\/schedule\|/, "/api/schedule/queue stays behind the login");
+  assert.doesNotMatch(proxy, /api\/schedule\|/, "/api/schedule/status stays behind the login");
 });
 
 test("the last report of every counted stage is forced past the throttle (the bar never stops short)", () => {
@@ -187,12 +186,13 @@ test("Run slot now / Retry / Regenerate: the Starting bar is saved before GitHub
     assert.match(body, /await dispatchSlot\(o\.id, id\);\s*revalidatePath\("\/schedule"\);/, `${name} starts the run and refreshes the page`);
   }
   // a queued slot that is starting counts as running: the Waiting bar shows and the page polls
-  assert.equal(shouldPoll([{ progressStage: "starting", status: "queued" }], "visible"), true);
+  const at = Date.parse("2026-12-02T10:00:00Z");
+  assert.equal(shouldPoll([{ id: "s", progressStage: "starting", status: "queued", progressUpdatedAt: "2026-12-02T09:59:00Z" }], "visible", at), true);
 });
 
 test("zero Anthropic in the progress path", () => {
   const AI = [/src\/lib\/agents\//, /@anthropic-ai\//, /^anthropic$/];
-  for (const entry of ["src/lib/slotProgress.ts", "video/slot-progress.mts", "src/components/slot-progress.tsx", "src/app/api/schedule/queue/route.ts", "video/rvc-stage.mts", "video/render.mts", "video/scheduler-step.mts"]) {
+  for (const entry of ["src/lib/slotProgress.ts", "src/lib/slotPolling.ts", "video/slot-progress.mts", "src/components/slot-progress.tsx", "src/app/api/schedule/status/route.ts", "video/rvc-stage.mts", "video/render.mts", "video/scheduler-step.mts"]) {
     assert.equal(pathTo(entry, AI), null, `${entry} reaches AI via ${pathTo(entry, AI)?.join(" → ")}`);
   }
 });
@@ -203,7 +203,8 @@ test("a slot finishing while the Schedule page polls never crashes the page (sta
   assert.match(card, /queued\?: string\[\];/);
   assert.match(card, /notConnected\?: string\[\];/);
   assert.doesNotMatch(card, /s\.handoff\.queued\.length|s\.handoff\.notConnected\.length/);
-  // the poll brings the hand-off together with the status
-  assert.match(card, /type Live = Pick<SlotView, [^>]*"handoff"/);
-  assert.match(fs.readFileSync(path.join(ROOT, "src/app/api/schedule/queue/route.ts"), "utf8"), /handoff: q\.handoff \?\? null,/);
+  // a changed status is never paired with an old hand-off: the status poll carries no hand-off, so a status change
+  // asks for one page refresh, which brings the slot's whole card (src/lib/slotPolling.ts applyStatuses)
+  assert.doesNotMatch(fs.readFileSync(path.join(ROOT, "src/app/api/schedule/status/route.ts"), "utf8"), /handoff/);
+  assert.match(fs.readFileSync(path.join(ROOT, "src/lib/slotPolling.ts"), "utf8"), /if \(r\.status !== s\.status\) \{\s*statusChanged = true;\s*return s;/);
 });

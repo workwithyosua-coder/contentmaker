@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { RVC_DONE_MARK } from "@/lib/renderWorker";
 import { EDGE_TAG, isEdgeTake } from "@/lib/voice/edge";
 import { objectSize } from "@/lib/storage";
+import { WORKER_TAKE_TAIL, takeMimeOf } from "@/lib/takeFormat";
 
 // POST /api/render/:id/voices/finish { lineIndex, path, durationMs, fromRecordingId } → registers an uploaded
 // RVC-converted take as the line's selected take ("[rvc]": never converted again; the Gemini base take stays).
@@ -17,7 +18,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/render/[id]
   const line = Number(b.lineIndex);
   if (!s || !Number.isInteger(line) || !s.speaker) return Response.json({ error: "Unknown line." }, { status: 400 });
   const prefix = `${id}/${s.id}/line-${String(line + 1).padStart(2, "0")}-${s.speaker}-rvc-`;
-  if (!b.path || !b.path.startsWith(prefix) || !/^\d+\.wav$/.test(b.path.slice(prefix.length))) return Response.json({ error: "Unknown upload." }, { status: 400 });
+  if (!b.path || !b.path.startsWith(prefix) || !WORKER_TAKE_TAIL.test(b.path.slice(prefix.length))) return Response.json({ error: "Unknown upload." }, { status: 400 });
   const size = await objectSize(b.path);
   if (!size) return Response.json({ error: "The converted take didn't arrive." }, { status: 400 });
   const durationMs = Number.isFinite(b.durationMs) ? Math.round(b.durationMs!) : null;
@@ -29,7 +30,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/render/[id]
     await tx`UPDATE recordings SET is_selected = false WHERE script_id = ${s.id} AND line_index = ${line}`;
     await tx`
       INSERT INTO recordings (project_id, script_id, line_index, speaker, take, storage_path, mime_type, size_bytes, duration_ms, source, ai_prompt)
-      VALUES (${id}, ${s.id}, ${line}, ${s.speaker}, ${take}, ${b.path!}, 'audio/wav', ${size}, ${durationMs}, 'ai', ${`${RVC_DONE_MARK} converted from ${b.fromRecordingId ?? "?"}${origin}`})`;
+      VALUES (${id}, ${s.id}, ${line}, ${s.speaker}, ${take}, ${b.path!}, ${takeMimeOf(b.path!)}, ${size}, ${durationMs}, 'ai', ${`${RVC_DONE_MARK} converted from ${b.fromRecordingId ?? "?"}${origin}`})`;
   });
   revalidatePath(`/create/${id}`);
   revalidatePath(`/create/${id}/record`);

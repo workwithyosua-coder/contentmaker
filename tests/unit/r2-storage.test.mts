@@ -60,11 +60,11 @@ test("presigned URLs: GET for playback / downloads / publishing, PUT for uploads
   assert.match(read("src/lib/publish/adapters.ts"), /signedUrl\(p\.video\.storage_path, PRESIGN\.publish\)/);
 });
 
-const harness = (mode: "supabase" | "r2" | "r2broken") =>
+const harness = (mode: "supabase" | "r2" | "r2broken" | "r2strict" | "strictnor2") =>
   JSON.parse(
     execFileSync("npx", ["tsx", "--conditions=react-server", "--tsconfig", "tsconfig.json", "tests/unit/storage-fallback.harness.mts"], {
       cwd: ROOT,
-      env: { ...process.env, MODE: mode, R2_ACCOUNT_ID: "", R2_ACCESS_KEY_ID: "", R2_SECRET_ACCESS_KEY: "", R2_BUCKET_NAME: "", R2_ENDPOINT: "", STORAGE_DRIVER: "" },
+      env: { ...process.env, MODE: mode, R2_ACCOUNT_ID: "", R2_ACCESS_KEY_ID: "", R2_SECRET_ACCESS_KEY: "", R2_BUCKET_NAME: "", R2_ENDPOINT: "", STORAGE_DRIVER: "", R2_STRICT_MODE: "" },
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     })
@@ -76,6 +76,7 @@ const harness = (mode: "supabase" | "r2" | "r2broken") =>
 test("without R2_*: everything stays on Supabase Storage exactly as before", () => {
   const r = harness("supabase");
   assert.equal(r.driver, "supabase");
+  assert.equal(r.mode, "supabase_only");
   assert.match(r.newSigned, /\/storage\/v1\/object\/sign\/recordings\/new-episode\/line-01\.webm\?token=supa$/);
   assert.equal(r.newBytes, "new take");
   assert.equal(r.supabaseHasNewUpload, true, "the upload went to Supabase");
@@ -88,6 +89,7 @@ test("without R2_*: everything stays on Supabase Storage exactly as before", () 
 test("with R2_*: new objects go to R2; an older object missing from R2 falls back to Supabase; deletes clear both", () => {
   const r = harness("r2");
   assert.equal(r.driver, "r2");
+  assert.equal(r.mode, "r2_with_supabase_fallback", "R2_STRICT_MODE off (the default): the fallback stays");
   // a new upload: stored in R2 under its prefix (base MIME type), read and signed from R2, never written to Supabase
   assert.ok(r.r2Keys.includes("recordings/new-episode/line-01.webm"));
   assert.equal(r.newObjectType, "audio/webm");
@@ -252,4 +254,42 @@ test("the worker: asks /video/start, PUTs parts to R2 (ETags), falls back on an 
   assert.deepEqual([413, 400, 404, 401].map((s) => retryable(new HttpError("x", s))), [false, false, false, false]);
   assert.deepEqual([500, 502, 503, 408, 429].map((s) => retryable(new HttpError("x", s))), [true, true, true, true, true]);
   assert.equal(retryable(new TypeError("fetch failed")), true, "a network error is retried");
+});
+
+test("R2_STRICT_MODE=true: straight to R2 with zero Supabase Storage calls (no fallback read, sign, list or delete, no HEAD first)", () => {
+  const r = harness("r2strict");
+  assert.equal(r.mode, "r2_strict");
+  assert.equal(r.driver, "r2");
+  assert.deepEqual(r.calls.filter((c: string) => c.startsWith("supabase ")), [], "not one Supabase Storage request");
+  // signing never checks R2 first and never hands out a Supabase URL, even for an object only Supabase has
+  assert.equal(r.headsWhileSigning, 0);
+  assert.match(r.newSigned, /\/media\/recordings\/new-episode\/line-01\.webm\?X-Amz-Algorithm=/);
+  assert.match(r.oldSigned, /\/media\/recordings\/old-episode\/line-01\.webm\?X-Amz-Algorithm=/);
+  assert.equal(r.newBytes, "new take");
+  assert.equal(r.oldBytes, null, "an object only Supabase has is simply missing");
+  assert.equal(r.oldSize, null);
+  assert.match(r.uploadUrl, /\/media\/studio-assets\/sprites\/uco-angry-open\.png\?X-Amz-Algorithm/);
+  assert.match(r.redirectOld, /\/media\/studio-assets\/sprites\/uco-angry-closed\.png\?X-Amz-Algorithm/, "public assets: R2 only");
+  assert.equal(r.publicUrl, "https://app.example/api/storage/custom-assets/props/sate.png");
+  assert.deepEqual(r.list, [], "R2's files only");
+  assert.equal(r.supabaseStillHasOld, true, "a delete touches R2 only");
+  assert.equal(r.health.configured, true);
+});
+
+test("R2_STRICT_MODE=true without R2_*: every call refuses with the reason, and Supabase is never used quietly", () => {
+  const r = harness("strictnor2");
+  assert.equal(r.mode, "r2_strict");
+  for (const k of ["put", "get", "sign", "publicUrl"]) assert.match(r.errors[k] ?? "", /R2_STRICT_MODE is on, so Supabase Storage isn't used/, k);
+  assert.deepEqual(r.calls, []);
+});
+
+test("/api/health?storage=1 reports the storage mode (r2_strict | r2_with_supabase_fallback | supabase_only) and the flag", () => {
+  const health = read("src/app/api/health/route.ts");
+  assert.match(health, /const mode = \{ mode: storageMode\(\), r2StrictMode: r2StrictMode\(\) \};/);
+  assert.match(health, /storage = \{ \.\.\.mode, ok: res\.ok,/);
+  assert.match(health, /storage = \{ \.\.\.mode, ok: false,/);
+  assert.doesNotMatch(health, /TIKTOK/, "the TikTok key diagnostics went with TikTok's API");
+  const storage = read("src/lib/storage.ts");
+  assert.match(storage, /export const r2StrictMode = \(\) => \/\^\(1\|true\|on\|yes\)\$\/i\.test\(process\.env\.R2_STRICT_MODE\?\.trim\(\) \?\? ""\);/);
+  assert.match(storage, /const supabaseReady = \(\) => !r2StrictMode\(\) && supabaseConfigured\(\);/);
 });
