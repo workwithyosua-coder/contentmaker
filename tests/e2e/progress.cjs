@@ -63,7 +63,9 @@ const report = (id, body, token = TOKEN) =>
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   let polls = 0;
-  page.on('request', (r) => r.url().endsWith('/api/schedule/queue') && polls++);
+  // the status-only poll (src/lib/slotPolling.ts); the old full-queue endpoint is gone
+  page.on('request', (r) => r.url().includes('/api/schedule/status?ids=') && polls++);
+  page.on('request', (r) => r.url().endsWith('/api/schedule/queue') && errors.push('the old full-queue poll was requested'));
   await page.goto(`${base}/login`);
   await page.fill('#password', process.env.APP_PASSWORD);
   await page.click('button[type=submit]');
@@ -115,14 +117,15 @@ const report = (id, body, token = TOKEN) =>
   const p0 = polls;
   await page.waitForTimeout(9000);
   check('hidden tab: polling paused (no requests for 9 s)', polls === p0, `${polls - p0}`);
+  const p1 = polls; // counted from the moment the tab is shown: its one immediate check included
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await page.waitForFunction(() => document.querySelector('ol[data-polling]')?.getAttribute('data-polling') === 'on');
-  const p1 = polls;
   await page.waitForTimeout(9000);
-  check('visible again: polling every 4 s', polls - p1 >= 2 && polls - p1 <= 3, `${polls - p1} polls in 9 s`);
+  // shown again: one status check right away, then every 4 s
+  check('visible again: one check on return, then polling every 4 s', polls - p1 >= 3 && polls - p1 <= 4, `${polls - p1} requests in 9 s`);
 
   // ---- a stale worker: no report for over 3 minutes
   await sql`UPDATE episode_queue SET progress_updated_at = now() - interval '4 minutes' WHERE id = ${a.id}`;

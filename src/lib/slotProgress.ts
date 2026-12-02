@@ -123,10 +123,4 @@ export function freshness(updatedAt: Date | string | null, now: number, active: 
   return { text: `Updated ${ago} ago`, stale: false };
 }
 
-/** The page polls only while a slot is running and the tab is visible. */
-export function shouldPoll(slots: { progressStage: string | null; status: string }[], visibility: string): boolean {
-  return visibility === "visible" && slots.some((s) => isActiveStage(s.progressStage) && s.status !== "failed" && s.status !== "published");
-}
-
-/** The polling interval while a slot is running. */
-export const POLL_MS = 4000;
+// When the Schedule page polls (and what it asks for): src/lib/slotPolling.ts

@@ -50,8 +50,8 @@ export function LogAffiliateOrders({ episodes }: { episodes: { id: string; title
                   </option>
                   {episodes.map((e) => (
                     <option key={e.id} value={e.id}>
-                      {e.title}
-                      {e.affiliate ? " (Affiliate Debate)" : ""}
+                      {/* one string: an <option> with two text nodes (one empty) breaks hydration */}
+                      {`${e.title}${e.affiliate ? " (Affiliate Debate)" : ""}`}
                     </option>
                   ))}
                 </select>

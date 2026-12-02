@@ -35,8 +35,7 @@ import { latestVideo, videoDownloadUrl } from "@/lib/render";
 import { getDriveConnection } from "@/lib/drive";
 import { db } from "@/lib/db";
 import { publishAccounts } from "@/lib/publish/accounts";
-import { PUBLISH_PLATFORMS, defaultText, type PlatformCaptions } from "@/lib/publish/captions";
-import { tiktokCreatorInfo } from "@/lib/publish/adapters";
+import { API_PLATFORMS, defaultText, isApiPlatform, type PlatformCaptions } from "@/lib/publish/captions";
 import { publicationsFor } from "@/lib/publish/engine";
 import { getOwner } from "@/lib/queries";
 import {
@@ -50,7 +49,8 @@ import {
   writePlatformCaptionsAction,
   updateLineAction,
 } from "../actions";
-import { approveWithoutAiAction, publishAction, setAutoPublishAction } from "../publish-actions";
+import { approveWithoutAiAction, publishAction, saveTikTokCaptionAction, setAutoPublishAction } from "../publish-actions";
+import { TikTokHandOff } from "@/components/tiktok-handoff";
 import { setEpisodeVoiceAction } from "../voice-actions";
 import { VoiceProviderPicker } from "@/components/voice-provider";
 import { getEpisodeVoice } from "@/lib/voice/settings";
@@ -136,17 +136,10 @@ async function Episode({
     publishAccounts(owner.id).catch(() => []),
     publicationsFor(project.id).catch(() => []),
   ]);
-  // TikTok requires its live account info (privacy options, interaction settings, max length) on the posting screen.
-  const ttAccount = pubAccounts.find((a) => a.platform === "tiktok" && a.health === "ok");
-  const tiktokLive = ttAccount
-    ? await tiktokCreatorInfo(ttAccount.id).then(
-        (info) => ({ info }),
-        (e: Error) => ({ error: e.message }),
-      )
-    : undefined;
   const checkedAt = pubProject?.checked_at.getTime() ?? 0;
+  // API posts only: a legacy TikTok row is parked by the worker, never in flight
   const publishing = pubs.some(
-    (p) => p.status === "uploading" || p.status === "processing" || (p.status === "queued" && p.run_after.getTime() < checkedAt + 60_000),
+    (p) => isApiPlatform(p.platform) && (p.status === "uploading" || p.status === "processing" || (p.status === "queued" && p.run_after.getTime() < checkedAt + 60_000)),
   );
   const working = project.status === "captioning";
   // "Approve script & write captions" didn't finish: offer the no-AI way through
@@ -452,10 +445,11 @@ async function Episode({
             key={JSON.stringify(pubProject?.platform_captions ?? null)}
             accounts={pubAccounts}
             defaults={Object.fromEntries(
-              pubProject?.platform_captions ? PUBLISH_PLATFORMS.map((p) => [p, defaultText(p, pubProject.platform_captions!)]) : [],
+              pubProject?.platform_captions ? API_PLATFORMS.map((p) => [p, defaultText(p, pubProject.platform_captions!)]) : [],
             )}
             saved={pubProject?.publish_settings ?? {}}
-            publications={pubs.map((p) => ({
+            // a legacy TikTok publication (parked as idle by the engine) never shows as an API post
+            publications={pubs.flatMap((p) => (isApiPlatform(p.platform) ? [{ ...p, platform: p.platform }] : [])).map((p) => ({
               platform: p.platform,
               status: p.status,
               external_post_url: p.external_post_url,
@@ -474,14 +468,16 @@ async function Episode({
             }
             action={publishAction.bind(null, project.id)}
             autoAction={setAutoPublishAction.bind(null, project.id)}
-            tiktok={tiktokLive}
-            videoSeconds={video?.duration_ms ? video.duration_ms / 1000 : null}
           />
-          {pubProject?.platform_captions?.tiktok?.pinned_comment && (
-            <div className="mt-4 space-y-2" data-tiktok-pinned>
-              <h3 className="text-sm font-semibold">TikTok pinned comment</h3>
-              <pre className="whitespace-pre-wrap break-words rounded-control border border-border bg-surface-2 p-3 text-sm">{pubProject.platform_captions.tiktok.pinned_comment}</pre>
-              <CopyPinnedComment text={pubProject.platform_captions.tiktok.pinned_comment} />
+          {pubProject?.platform_captions && (
+            <div className="mt-4">
+              <TikTokHandOff
+                key={JSON.stringify(pubProject.platform_captions.tiktok ?? null)}
+                caption={(pubProject.publish_settings?.tiktok as { text?: string } | undefined)?.text?.trim() || defaultText("tiktok", pubProject.platform_captions).text}
+                pinnedComment={pubProject.platform_captions.tiktok?.pinned_comment?.trim() || null}
+                downloadUrl={downloadUrl}
+                save={saveTikTokCaptionAction.bind(null, project.id)}
+              />
             </div>
           )}
         </Card>

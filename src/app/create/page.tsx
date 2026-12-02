@@ -6,7 +6,7 @@ import { AutoRefresh } from "@/components/episode-ui";
 import { SetupNotice } from "@/components/setup-notice";
 import { Card, EmptyState } from "@/components/ui";
 import { listEpisodes } from "@/lib/episodes";
-import { affiliateEnabled } from "@/lib/flags";
+import { AffiliateGate } from "@/components/affiliate-gate";
 import { getOwner } from "@/lib/queries";
 import { NewEpisodeCard } from "@/components/manual-import";
 import { listAttachedAssets } from "@/lib/attached-assets";
@@ -54,19 +54,22 @@ export default function CreatePage() {
             <NewEpisodeModes />
           </Suspense>
         </Card>
-        {affiliateEnabled() && (
-          <Card title="Affiliate Debate">
-            <Suspense
-              fallback={
-                <p role="status" aria-busy="true" className="text-sm text-muted">
-                  Loading products...
-                </p>
-              }
-            >
-              <AffiliateDebateCard />
-            </Suspense>
-          </Card>
-        )}
+        {/* the Affiliate flag, read at request time (never baked into the prerendered shell) */}
+        <Suspense fallback={null}>
+          <AffiliateGate>
+            <Card title="Affiliate Debate">
+              <Suspense
+                fallback={
+                  <p role="status" aria-busy="true" className="text-sm text-muted">
+                    Loading products...
+                  </p>
+                }
+              >
+                <AffiliateDebateCard />
+              </Suspense>
+            </Card>
+          </AffiliateGate>
+        </Suspense>
         <Suspense
           fallback={
             <div className="h-40 animate-pulse rounded-card bg-surface-2" />

@@ -3,22 +3,27 @@
 import Link from "next/link";
 import { SlotProgress, showsProgress } from "./slot-progress";
 import { useNow } from "./use-now";
-import { POLL_MS, isActiveStage, shouldPoll } from "@/lib/slotProgress";
+import { isActiveStage } from "@/lib/slotProgress";
+import { applyStatuses, createSlotPoller, shouldPoll, type SlotStatus } from "@/lib/slotPolling";
 import { useRouter } from "next/navigation";
 import {
   useActionState,
   useEffect,
   useId,
+  useRef,
   useState,
   useTransition,
 } from "react";
 import {
+  bumpOverdueAction,
+  clearTopicDirectionAction,
   regenerateSlotAction,
   retrySlotAction,
   runSlotAction,
   saveScheduleAction,
   setSeedAction,
   setSeedsAction,
+  skipOverdueAction,
   type Result,
 } from "@/app/schedule/actions";
 import {
@@ -31,6 +36,7 @@ import {
   TARGET_LABEL,
   defaultSlotTimes,
   formatWib,
+  isSkipped,
   isWorking,
   type EpisodeFormat,
   type QueueStatus,
@@ -314,21 +320,26 @@ export function RuleEditor({
         </p>
       </fieldset>
 
-      <label className="block">
-        <span className="label">Topic direction (optional)</span>
-        <textarea
-          className="field min-h-20"
-          maxLength={300}
-          value={r.topic_hint ?? ""}
-          onChange={(e) => set("topic_hint", e.target.value || null)}
-          placeholder="e.g. first-jobber money traps, health myths parents share"
-        />
-        <span className="mt-1 block text-xs text-muted">
-          Gemini rotates through 8 topic pillars (career, economy, tech, health, environment, society, consumer
-          tricks, civic rights) and never repeats a subject from the last 10 episodes. This direction is used at most
-          once per subject, not on every slot. Your own topics in the queue always win.
+      <div>
+        <label className="block">
+          <span className="label">Topic direction (optional)</span>
+          <textarea
+            className="field min-h-20"
+            maxLength={300}
+            value={r.topic_hint ?? ""}
+            onChange={(e) => set("topic_hint", e.target.value || null)}
+            placeholder="e.g. first-jobber money traps, health myths parents share"
+            aria-describedby={`${id}-hint-help`}
+          />
+        </label>
+        {/* the saved direction (not the unsaved text): a stale one can never steer the queue unnoticed */}
+        {initial.topic_hint?.trim() && <TopicDirectionNotice onCleared={() => set("topic_hint", null)} />}
+        <span id={`${id}-hint-help`} className="mt-1 block text-xs text-muted">
+          Without a direction, Gemini rotates through 8 topic pillars (career, economy, tech, health, environment,
+          society, consumer tricks, civic rights) and never repeats a subject from the last 10 episodes. Your own
+          topics in the queue always win.
         </span>
-      </label>
+      </div>
 
       <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-control border border-border p-3 has-[:focus-visible]:outline has-[:focus-visible]:outline-2">
         <input
@@ -403,6 +414,111 @@ const STAMP_COLOR: Record<QueueStatus, string> = {
   failed: "var(--bad)",
 };
 
+/** Under Topic direction while a saved one is active: says so, and clears it at once (saved, not only the form). */
+function TopicDirectionNotice({ onCleared }: { onCleared: () => void }) {
+  const [pending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="mt-2 space-y-2 rounded-control border border-[var(--weak)] bg-[var(--weak-bg)] p-3 text-sm" data-topic-direction-notice>
+      <p>Custom topic direction is active and overrides the 8-pillar rotation.</p>
+      <button
+        type="button"
+        className="btn btn-secondary"
+        disabled={pending}
+        aria-busy={pending}
+        onClick={() =>
+          start(async () => {
+            setError(null);
+            const res = await clearTopicDirectionAction().catch(() => null);
+            if (res?.ok) onCleared();
+            else setError(res?.message ?? "The direction wasn't cleared (no answer from the server). Try again.");
+          })
+        }
+      >
+        {pending ? "Clearing..." : "Clear direction"}
+      </button>
+      {error && (
+        <p role="alert" className="text-[var(--bad)]">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Above the queue when queued slots are past their time (Auto-execute off, or a missed run): Bump moves them to the
+ * next free windows, Skip marks them skipped after an inline confirm (Escape or Keep backs out). Either way turning
+ * Auto-execute on never makes a burst of back-to-back episodes.
+ */
+export function OverdueSlots({ count }: { count: number }) {
+  const [state, setState] = useState<Result>(null);
+  const [pending, start] = useTransition();
+  const [busy, setBusy] = useState<"bump" | "skip" | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const skipRef = useRef<HTMLButtonElement>(null);
+  // the busy label is set outside the transition (an update inside an async transition only lands when it ends)
+  const run = (which: "bump" | "skip") => {
+    setBusy(which);
+    setState(null);
+    start(async () => {
+      const res = await (which === "bump" ? bumpOverdueAction() : skipOverdueAction()).catch(() => null);
+      setState(res ?? { ok: false, message: "No answer from the server: nothing was changed. Try again." });
+      setConfirming(false);
+      setBusy(null);
+    });
+  };
+  const back = () => {
+    setConfirming(false);
+    requestAnimationFrame(() => skipRef.current?.focus());
+  };
+  if (!count) return state?.ok ? <Note state={state} /> : null;
+  const n = `${count} queued slot${count === 1 ? " is" : "s are"}`;
+  return (
+    <div className="space-y-3 rounded-control border border-[var(--weak)] bg-[var(--weak-bg)] p-3 text-sm" data-overdue>
+      <p>
+        <span className="font-semibold">{n} past their time.</span> Bump or skip {count === 1 ? "it" : "them"} so turning on
+        Auto-execute doesn&apos;t make {count === 1 ? "it" : "them all"} at once.
+      </p>
+      {/* keyed: each branch mounts fresh, so the confirm button takes focus (autoFocus) instead of React reusing the
+          Skip button's node, focus and all, for Keep */}
+      {!confirming ? (
+        <div key="actions" className="flex flex-wrap gap-2">
+          <button type="button" className="btn btn-secondary" disabled={pending} aria-busy={busy === "bump"} onClick={() => run("bump")} data-bump-overdue>
+            {busy === "bump" ? "Bumping..." : "Bump overdue to next window"}
+          </button>
+          <button ref={skipRef} type="button" className="btn btn-outline" disabled={pending} onClick={() => setConfirming(true)} data-skip-overdue>
+            Skip overdue slots
+          </button>
+        </div>
+      ) : (
+        <div
+          key="confirm"
+          role="group"
+          aria-label={`Confirm skipping ${count} overdue slot${count === 1 ? "" : "s"}`}
+          className="flex flex-wrap items-center gap-2"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !pending) {
+              e.preventDefault();
+              back();
+            }
+          }}
+        >
+          <button type="button" className="btn btn-danger" disabled={pending} aria-busy={busy === "skip"} autoFocus onClick={() => run("skip")} data-confirm-skip>
+            {busy === "skip" ? "Skipping..." : `Skip ${count} slot${count === 1 ? "" : "s"}`}
+          </button>
+          <button type="button" className="btn btn-quiet" disabled={pending} onClick={back}>
+            Keep
+          </button>
+        </div>
+      )}
+      <div aria-live="polite">
+        <Note state={state} />
+      </div>
+    </div>
+  );
+}
+
 export function SeedsForm() {
   const [state, action, pending] = useActionState(setSeedsAction, null);
   return (
@@ -427,12 +543,11 @@ export function SeedsForm() {
   );
 }
 
-type Live = Pick<SlotView, "id" | "status" | "error" | "runUrl" | "episodeId" | "episodeTitle" | "handoff" | "progressPercent" | "progressStage" | "progressDetail" | "progressUpdatedAt">;
-
 /**
- * The queue, with live pipeline progress: while a slot is running and the tab is visible, the progress fields come
- * from /api/schedule/queue every 4 s; polling stops when every slot is idle, done or failed, and pauses while the tab
- * is hidden. A slot whose status changed brings in the full card (hand-off, buttons) with one page refresh.
+ * The queue, with live pipeline progress (src/lib/slotPolling.ts): while a slot is running and the tab is visible, a
+ * status-only request (/api/schedule/status) every 4 s updates the progress bars; with nothing running there is no
+ * timer and no request. Hidden tab: paused; shown again: one status check. A slot whose status changed brings in its
+ * full card (hand-off, buttons) with one page refresh.
  */
 export type SlotProductOption = { id: string; name: string };
 
@@ -456,41 +571,52 @@ export function QueueList({
     setGiven(slots);
     setLive(slots);
   }
+  const liveRef = useRef(live);
+  const poller = useRef<ReturnType<typeof createSlotPoller> | null>(null);
   const [visible, setVisible] = useState(true);
   useEffect(() => {
+    const p = createSlotPoller({
+      fetchStatus: async (ids) => {
+        const res = await fetch(`/api/schedule/status?ids=${ids.join(",")}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`status ${res.status}`);
+        return ((await res.json()) as { slots: SlotStatus[] }).slots;
+      },
+      every: (fn, ms) => {
+        const t = setInterval(fn, ms);
+        return () => clearInterval(t);
+      },
+      isHidden: () => document.visibilityState !== "visible",
+      now: () => Date.now(),
+      onStatuses: (rows) => {
+        const next = applyStatuses(liveRef.current, rows);
+        liveRef.current = next.slots;
+        setLive(next.slots);
+        if (next.statusChanged) router.refresh();
+      },
+    });
+    poller.current = p;
+    // the page was just rendered from the server: no check on mount, only the timer if a slot is running
     const read = () => setVisible(document.visibilityState === "visible");
     read();
-    document.addEventListener("visibilitychange", read);
-    return () => document.removeEventListener("visibilitychange", read);
-  }, []);
-  const polling = shouldPoll(live, visible ? "visible" : "hidden");
-  useEffect(() => {
-    if (!polling) return;
-    let stopped = false;
-    const t = setInterval(async () => {
-      try {
-        const res = await fetch("/api/schedule/queue", { cache: "no-store" });
-        if (!res.ok || stopped) return;
-        const { slots: fresh } = (await res.json()) as { slots: Live[] };
-        let statusChanged = false;
-        setLive((cur) =>
-          cur.map((s) => {
-            const f = fresh.find((x) => x.id === s.id);
-            if (!f) return s;
-            if (f.status !== s.status) statusChanged = true;
-            return { ...s, ...f, status: f.status as SlotView["status"] };
-          }),
-        );
-        if (statusChanged) router.refresh();
-      } catch {
-        // a missed poll is retried on the next tick
-      }
-    }, POLL_MS);
-    return () => {
-      stopped = true;
-      clearInterval(t);
+    p.update(liveRef.current);
+    const onVisibility = () => {
+      read();
+      p.visibilityChanged();
     };
-  }, [polling, router]);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      p.dispose();
+      poller.current = null;
+    };
+  }, [router]);
+  useEffect(() => {
+    liveRef.current = live;
+    poller.current?.update(live);
+  }, [live]);
+  // for the page (and the browser tests): whether the 4 s status poll is on
+  const now = useNow(60_000);
+  const polling = now !== null && shouldPoll(live, visible ? "visible" : "hidden", now);
   if (!live.length) return <p className="text-sm text-muted">No slots yet. Save the schedule to fill the next 3 days.</p>;
   return (
     <ol className="space-y-3" data-polling={polling ? "on" : "off"}>
@@ -572,8 +698,8 @@ function SlotRow({
         <span className="text-sm font-semibold">
           {formatWib(new Date(s.scheduledFor))}
         </span>
-        <span className="stamp" style={{ color: STAMP_COLOR[s.status] }}>
-          {QUEUE_LABEL[s.status]}
+        <span className="stamp" style={{ color: isSkipped(s) ? "var(--muted)" : STAMP_COLOR[s.status] }}>
+          {isSkipped(s) ? "Skipped" : QUEUE_LABEL[s.status]}
         </span>
         <span className="text-xs text-muted">{FORMATS[s.format].label}</span>
       </div>
@@ -643,7 +769,7 @@ function SlotRow({
 
       {showsProgress(s, now) && <SlotProgress slot={s} name={s.episodeTitle ?? s.topic ?? formatWib(new Date(s.scheduledFor))} />}
 
-      {s.status === "failed" && s.error && <p className="break-words text-sm text-[var(--bad)]">{s.error}</p>}
+      {s.status === "failed" && s.error && !isSkipped(s) && <p className="break-words text-sm text-[var(--bad)]">{s.error}</p>}
       {s.handoff?.propWarning && (
         <p className="break-words text-xs text-muted" data-prop-warning>
           <span className="font-semibold text-[var(--text)]">Props:</span> {s.handoff.propWarning}

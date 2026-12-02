@@ -3,7 +3,7 @@ import { db } from "../db";
 import { syncAccount } from "../sync";
 import { ADAPTERS, type PlatformSettings, type PublicationRow } from "./adapters";
 import { describeFetchError } from "./youtubeUpload";
-import { PUBLISH_PLATFORMS, defaultText, type PlatformCaptions, type PublishPlatform } from "./captions";
+import { API_PLATFORMS, TIKTOK_HANDOFF_NOTE, defaultText, isApiPlatform, type PlatformCaptions, type PublishPlatform } from "./captions";
 
 // Publishing queue. queuePublish() creates one episode_publications row per platform for the episode's latest video;
 // tick() claims due rows with a lock (FOR UPDATE SKIP LOCKED) and advances each one step. "Post now" runs a tick right
@@ -37,7 +37,8 @@ async function latestVideo(projectId: string) {
 }
 
 /**
- * Queue the episode's latest video on each enabled platform with a connected account.
+ * Queue the episode's latest video on each enabled API platform (Instagram, YouTube, Facebook) with a connected
+ * account. TikTok is never queued, whatever a legacy publish_settings.tiktok.enabled says: it is a hand-off.
  * Already published or in-flight platforms are never queued again; `onlyFailed` re-runs just the failed ones.
  */
 export async function queuePublish(p: { userId: string; projectId: string; at?: Date | null; onlyFailed?: boolean; settings?: PublishSettings }) {
@@ -56,7 +57,7 @@ export async function queuePublish(p: { userId: string; projectId: string; at?: 
     WHERE user_id = ${p.userId} AND is_active AND external_account_id NOT LIKE 'demo-%' ORDER BY platform, created_at DESC`;
   const runAfter = p.at ?? new Date();
   const queued: PublishPlatform[] = [];
-  for (const platform of PUBLISH_PLATFORMS) {
+  for (const platform of API_PLATFORMS) {
     const s = settings[platform] ?? {};
     const acct = accounts.find((a) => a.platform === platform);
     if (!acct || s.enabled === false) continue;
@@ -91,13 +92,17 @@ export async function cancelScheduled(projectId: string) {
 /** Claims due publications and advances each one step. Safe to run concurrently: rows are locked while worked on. */
 export async function tick(limit = 8) {
   const sql = db();
+  // a TikTok post queued before TikTok became hand-off only is parked (idle, with the hand-off note), never sent
+  await sql`
+    UPDATE episode_publications SET status = 'idle', error = ${TIKTOK_HANDOFF_NOTE}, locked_until = NULL, updated_at = now()
+    WHERE platform = 'tiktok' AND status IN ('queued', 'uploading', 'processing')`;
   const rows = await sql<(Omit<PublicationRow, "video"> & { storage_path: string; size_bytes: number | null; project_id: string })[]>`
     UPDATE episode_publications e SET locked_until = now() + ${LOCK}::interval, attempts = e.attempts + 1,
       status = CASE WHEN e.status = 'queued' THEN 'uploading' ELSE e.status END, updated_at = now()
     FROM episode_videos v
     WHERE v.id = e.video_id AND e.id IN (
       SELECT id FROM episode_publications
-      WHERE status IN ('queued', 'uploading', 'processing') AND run_after <= now() AND (locked_until IS NULL OR locked_until < now())
+      WHERE status IN ('queued', 'uploading', 'processing') AND platform <> 'tiktok' AND run_after <= now() AND (locked_until IS NULL OR locked_until < now())
       ORDER BY run_after LIMIT ${limit} FOR UPDATE SKIP LOCKED)
     RETURNING e.id, e.platform, e.social_account_id, e.caption, e.settings, e.step, e.attempts, e.project_id, v.storage_path, v.size_bytes`;
   const results = await Promise.all(
@@ -106,6 +111,7 @@ export async function tick(limit = 8) {
       try {
         if (!r.social_account_id) throw new Error("No connected account for this platform.");
         if (r.attempts > MAX_TICKS) throw new Error("The platform is still processing after 30 minutes. Check the account, then retry.");
+        if (!isApiPlatform(r.platform)) throw new Error(TIKTOK_HANDOFF_NOTE);
         const a = await ADAPTERS[r.platform](pub);
         if (a.status === "published") {
           await sql`
@@ -149,7 +155,7 @@ export async function drain(deadlineMs = 240_000) {
     if (!done.length) {
       const [{ n }] = await db()<{ n: number }[]>`
         SELECT count(*)::int AS n FROM episode_publications
-        WHERE status IN ('queued', 'uploading', 'processing') AND run_after <= now() + interval '25 seconds'`;
+        WHERE status IN ('queued', 'uploading', 'processing') AND platform <> 'tiktok' AND run_after <= now() + interval '25 seconds'`;
       if (!n) return;
       await new Promise((r) => setTimeout(r, 10_000));
     }

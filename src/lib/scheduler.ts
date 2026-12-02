@@ -214,6 +214,44 @@ export function slotsPerDay(plan: PlannedSlot[]): Map<string, number> {
   return m;
 }
 
+// ------------------------------------------------------------------ overdue slots (Schedule page guardrail)
+/**
+ * Queued slots whose time has passed (common with Auto-execute off). Turning Auto-execute on would make the next tick
+ * claim up to 4 of them at once (slotDue: anything up to MISSED_AFTER_HOURS late is "produce"), so the Schedule page
+ * offers to bump or skip them first. A slot "Run slot now" is starting (Starting, still queued) isn't overdue.
+ */
+export function overdueSlots<T extends { status: string; scheduledFor: Date; progressStage?: string | null }>(slots: T[], now: Date): T[] {
+  return slots.filter((s) => s.status === "queued" && s.scheduledFor.getTime() < now.getTime() && s.progressStage !== "starting");
+}
+
+/** How far ahead the bump looks for free windows (weekly and monthly cadences have few). */
+export const BUMP_HORIZON_DAYS = 120;
+
+/**
+ * The schedule's future windows that no slot holds yet (any status), far enough ahead for the regular tick to make
+ * them in time (more than LEAD_MINUTES away), earliest first.
+ */
+export function freeWindows(rule: Partial<Record<keyof ScheduleRule, unknown>>, taken: Date[], now: Date, days = BUMP_HORIZON_DAYS): PlannedSlot[] {
+  const held = new Set(taken.map((d) => d.getTime()));
+  const from = new Date(now.getTime() + LEAD_MINUTES * 60_000);
+  return plannedSlots(rule, from, days).filter((w) => !held.has(w.scheduledFor.getTime()));
+}
+
+/**
+ * Bump: each overdue slot (oldest first) moves to the next free window, keeping its topic, format and seed. Slots
+ * that find no window within the horizon stay where they are (left over). Never touches another slot.
+ */
+export function bumpPlan<T extends { id: string; scheduledFor: Date }>(overdue: T[], windows: PlannedSlot[]): { moves: { id: string; scheduledFor: Date; slotIndex: number }[]; leftOver: string[] } {
+  const sorted = [...overdue].sort((a, b) => a.scheduledFor.getTime() - b.scheduledFor.getTime());
+  const moves = sorted.slice(0, windows.length).map((s, i) => ({ id: s.id, scheduledFor: windows[i].scheduledFor, slotIndex: windows[i].slotIndex }));
+  return { moves, leftOver: sorted.slice(windows.length).map((s) => s.id) };
+}
+
+/** The error a skipped overdue slot keeps (the status stays within the table's check: failed, never deleted). */
+export const SKIPPED_PREFIX = "Skipped:";
+export const SKIPPED_MESSAGE = `${SKIPPED_PREFIX} overdue, not made.`;
+export const isSkipped = (s: { status: string; error?: string | null }) => s.status === "failed" && Boolean(s.error?.startsWith(SKIPPED_PREFIX));
+
 // ------------------------------------------------------------------ queue status
 export const QUEUE_STATUSES = ["queued", "scripting", "voicing", "rendering", "ready_to_post", "published", "failed"] as const;
 export type QueueStatus = (typeof QUEUE_STATUSES)[number];

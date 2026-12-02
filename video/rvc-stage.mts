@@ -15,6 +15,7 @@ import { progressAt } from "../src/lib/slotProgress.ts";
 import { slotReporter } from "./slot-progress.mts";
 import { fades } from "./src/audioChain.ts";
 import { cutAt, speechEnd } from "./audio-tail.mts";
+import { TAKE_MIME, mp3EncodeArgs, takeExtOf } from "../src/lib/takeFormat.ts";
 
 const args = process.argv.slice(2);
 const episodeId = args.find((a) => !a.startsWith("--")) ?? process.env.EPISODE_ID;
@@ -138,8 +139,12 @@ for (const j of jobs) {
   const seconds = speechEnd(j.output);
   const clean = j.output.replace(/\.wav$/, ".clean.wav");
   execFileSync("ffmpeg", ["-nostdin", "-loglevel", "error", "-y", "-i", j.output, "-af", `${cutAt(seconds)}highpass=f=20,${fades(seconds)}`, clean]);
-  const up = await json<{ url: string; path: string }>(`${base}/api/render/${episodeId}/voices/upload`, { method: "POST", body: JSON.stringify({ lineIndex: j.lineIndex }) });
-  const put = await fetch(abs(up.url), { method: "PUT", headers: { "Content-Type": "audio/wav", "x-upsert": "true" }, body: readFileSync(clean) });
+  const up = await json<{ url: string; path: string }>(`${base}/api/render/${episodeId}/voices/upload`, { method: "POST", body: JSON.stringify({ lineIndex: j.lineIndex, ext: "mp3" }) });
+  // the stored take: a 128 kbps MP3 of the clean WAV (an app from before MP3 takes hands back a .wav path: the WAV)
+  const ext = takeExtOf(up.path);
+  const file = ext === "mp3" ? clean.replace(/\.wav$/, ".mp3") : clean;
+  if (ext === "mp3") execFileSync("ffmpeg", ["-nostdin", "-loglevel", "error", "-y", ...mp3EncodeArgs(clean, file)]);
+  const put = await fetch(abs(up.url), { method: "PUT", headers: { "Content-Type": TAKE_MIME[ext], "x-upsert": "true" }, body: readFileSync(file) });
   if (!put.ok) throw new Error(`Upload of line ${j.lineIndex + 1} failed (${put.status}).`);
   await json(`${base}/api/render/${episodeId}/voices/finish`, {
     method: "POST",

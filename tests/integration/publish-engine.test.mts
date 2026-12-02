@@ -1,7 +1,10 @@
 // Publishing engine against the local database with fake platform adapters: run with `npm run test:integration`.
+// Instagram, YouTube and Facebook post through their APIs; TikTok is hand-off only: a legacy TikTok account is never
+// queued (whatever a legacy publish_settings.tiktok.enabled says) and a legacy queued TikTok post is parked, not sent.
 import assert from "node:assert/strict";
 import { db } from "../../src/lib/db.ts";
 import { ADAPTERS, type Advance, type PublicationRow } from "../../src/lib/publish/adapters.ts";
+import { TIKTOK_HANDOFF_NOTE } from "../../src/lib/publish/captions.ts";
 import { publicationsFor, queuePublish, tick } from "../../src/lib/publish/engine.ts";
 
 const sql = db();
@@ -24,24 +27,26 @@ for (const p of ["youtube", "tiktok", "instagram", "facebook"]) {
   accts.push(a.id);
 }
 
-const calls: Record<string, number> = { youtube: 0, tiktok: 0, instagram: 0, facebook: 0 };
+const calls: Record<string, number> = { youtube: 0, instagram: 0, facebook: 0 };
 let instagramFails = true;
 const fake = (fn: (p: PublicationRow) => Advance) => async (p: PublicationRow) => {
   calls[p.platform]++;
   await new Promise((r) => setTimeout(r, 50));
   return fn(p);
 };
-ADAPTERS.youtube = fake(() => ({ status: "published", step: {}, externalId: "yt1", externalUrl: "https://youtube.com/shorts/yt1" }));
-ADAPTERS.tiktok = fake((p) => (p.step.publishId ? { status: "published", step: p.step, externalId: "tt1", externalUrl: "https://tiktok.com/@x/video/tt1" } : { status: "processing", step: { publishId: "pub1" }, retryInSec: 0 }));
+// YouTube: uploaded on the first tick, "processing" until the next one
+ADAPTERS.youtube = fake((p) => (p.step.uploaded ? { status: "published", step: p.step, externalId: "yt1", externalUrl: "https://youtube.com/shorts/yt1" } : { status: "processing", step: { uploaded: true }, retryInSec: 0 }));
 ADAPTERS.instagram = fake(() => (instagramFails ? { status: "failed", step: {}, error: "Instagram couldn't process the video." } : { status: "published", step: {}, externalId: "ig1", externalUrl: "https://instagram.com/p/ig1" }));
 ADAPTERS.facebook = fake(() => {
   throw new Error("Graph API boom");
 });
 
 try {
-  // queue: 4 platforms, captions formatted per platform, one overridden by the panel
-  const queued = await queuePublish({ userId: user.id, projectId: project.id, settings: { instagram: { text: "Custom IG caption" } } });
-  assert.deepEqual(queued.sort(), ["facebook", "instagram", "tiktok", "youtube"]);
+  // queue: the 3 API platforms (a legacy TikTok account and an enabled TikTok setting never queue TikTok), captions
+  // formatted per platform, one overridden by the panel
+  const queued = await queuePublish({ userId: user.id, projectId: project.id, settings: { instagram: { text: "Custom IG caption" }, tiktok: { enabled: true, text: "legacy" } } });
+  assert.deepEqual(queued.sort(), ["facebook", "instagram", "youtube"]);
+  assert.equal((await sql`SELECT count(*)::int AS n FROM episode_publications WHERE project_id = ${project.id} AND platform = 'tiktok'`)[0].n, 0);
   const [yt] = await sql<{ caption: { title: string; text: string } }[]>`SELECT caption FROM episode_publications WHERE video_id = ${video.id} AND platform = 'youtube'`;
   // a Shorts title of at most 60 characters, no "#Shorts" suffix: #Shorts leads the description's hashtags
   assert.equal(yt.caption.title, "Judul");
@@ -49,17 +54,23 @@ try {
   const [ig] = await sql<{ caption: { text: string } }[]>`SELECT caption FROM episode_publications WHERE video_id = ${video.id} AND platform = 'instagram'`;
   assert.equal(ig.caption.text, "Custom IG caption");
 
-  // two workers at once: each row is advanced exactly once
-  await Promise.all([tick(), tick()]);
-  assert.deepEqual(calls, { youtube: 1, tiktok: 1, instagram: 1, facebook: 1 });
-  let st = Object.fromEntries((await publicationsFor(project.id)).map((p) => [p.platform, p.status]));
-  assert.deepEqual(st, { youtube: "published", tiktok: "processing", instagram: "failed", facebook: "failed" });
+  // a TikTok post queued before TikTok became hand-off only (on the legacy TikTok account)
+  await sql`INSERT INTO episode_publications (project_id, video_id, platform, social_account_id, status, caption)
+            VALUES (${project.id}, ${video.id}, 'tiktok', ${accts[1]}, 'queued', ${sql.json({ text: "legacy" })})`;
 
-  // next tick finishes TikTok's processing poll; nothing else is touched
+  // two workers at once: each row is advanced exactly once; the legacy TikTok row is parked, never sent
+  await Promise.all([tick(), tick()]);
+  assert.deepEqual(calls, { youtube: 1, instagram: 1, facebook: 1 });
+  let st = Object.fromEntries((await publicationsFor(project.id)).map((p) => [p.platform, p.status]));
+  assert.deepEqual(st, { youtube: "processing", tiktok: "idle", instagram: "failed", facebook: "failed" });
+  assert.equal((await publicationsFor(project.id)).find((p) => p.platform === "tiktok")?.error, TIKTOK_HANDOFF_NOTE);
+
+  // next tick finishes YouTube's processing poll; nothing else is touched
   await tick();
   st = Object.fromEntries((await publicationsFor(project.id)).map((p) => [p.platform, p.status]));
-  assert.equal(st.tiktok, "published");
-  assert.equal(calls.youtube, 1);
+  assert.equal(st.youtube, "published");
+  assert.equal(calls.youtube, 2);
+  assert.equal(st.tiktok, "idle");
 
   // posting again doesn't duplicate published platforms; retry re-runs only the failed ones
   const again = await queuePublish({ userId: user.id, projectId: project.id });
@@ -68,8 +79,8 @@ try {
   await tick();
   const pubs = await publicationsFor(project.id);
   st = Object.fromEntries(pubs.map((p) => [p.platform, p.status]));
-  assert.deepEqual(st, { youtube: "published", tiktok: "published", instagram: "published", facebook: "failed" });
-  assert.equal(calls.youtube, 1, "YouTube was never posted twice");
+  assert.deepEqual(st, { youtube: "published", tiktok: "idle", instagram: "published", facebook: "failed" });
+  assert.equal(calls.youtube, 2, "YouTube was never posted again (2 = upload + processing poll)");
   assert.equal(pubs.find((p) => p.platform === "facebook")?.error, "Graph API boom");
   const retry = await queuePublish({ userId: user.id, projectId: project.id, onlyFailed: true });
   assert.deepEqual(retry, ["facebook"]);

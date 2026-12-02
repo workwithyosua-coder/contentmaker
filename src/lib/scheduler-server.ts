@@ -40,6 +40,10 @@ import {
   missingProps,
   normalizeRule,
   plannedSlots,
+  bumpPlan,
+  freeWindows,
+  overdueSlots,
+  SKIPPED_MESSAGE,
   fillDeadAir,
   sanitizeScript,
   slotDue,
@@ -284,6 +288,71 @@ export async function setSeed(userId: string, id: string, seed: string) {
   const s = seed.trim().slice(0, 300);
   await db()`UPDATE episode_queue SET topic_seed = ${s || null}, topic_source = ${s ? "manual" : null}, updated_at = now()
              WHERE id = ${id} AND user_id = ${userId} AND status = 'queued'`;
+}
+
+// ------------------------------------------------------------------ guardrails: topic direction, overdue slots
+/** Clears the schedule's topic direction (content_schedules.topic_hint): Gemini's seeds follow the pillar rotation again. */
+export async function clearTopicDirection(userId: string): Promise<number> {
+  const r = await db()`UPDATE content_schedules SET topic_hint = NULL, updated_at = now() WHERE user_id = ${userId} AND topic_hint IS NOT NULL`;
+  return r.count;
+}
+
+type OverdueRow = { id: string; schedule_id: string; scheduled_for: Date; progress_stage: string | null };
+
+async function overdueRows(sql: ReturnType<typeof db>, userId: string, now: Date): Promise<OverdueRow[]> {
+  const rows = await sql<OverdueRow[]>`
+    SELECT id, schedule_id, scheduled_for, progress_stage FROM episode_queue
+    WHERE user_id = ${userId} AND status = 'queued' AND scheduled_for < ${now} ORDER BY scheduled_for FOR UPDATE`;
+  return overdueSlots(rows.map((r) => ({ ...r, status: "queued", scheduledFor: r.scheduled_for, progressStage: r.progress_stage })), now);
+}
+
+/**
+ * Bump: every overdue queued slot moves to the schedule's next free window (more than the tick's lead time away, not
+ * held by any slot), keeping its topic, format and seed. Published, running and future queued slots are never touched.
+ */
+export async function bumpOverdue(userId: string, now = new Date()): Promise<{ moved: number; leftOver: number }> {
+  let moved = 0;
+  let leftOver = 0;
+  await db().begin(async (tx) => {
+    const sql = tx as unknown as ReturnType<typeof db>;
+    const overdue = await overdueRows(sql, userId, now);
+    for (const scheduleId of [...new Set(overdue.map((o) => o.schedule_id))]) {
+      const [rule] = await sql<ScheduleRow[]>`SELECT * FROM content_schedules WHERE id = ${scheduleId}`;
+      const taken = await sql<{ t: Date }[]>`SELECT scheduled_for AS t FROM episode_queue WHERE schedule_id = ${scheduleId} AND scheduled_for >= ${now}`;
+      const mine = overdue.filter((o) => o.schedule_id === scheduleId).map((o) => ({ id: o.id, scheduledFor: o.scheduled_for }));
+      const plan = bumpPlan(mine, freeWindows(normalizeRule(rule ?? DEFAULT_RULE), taken.map((x) => x.t), now));
+      for (const m of plan.moves) {
+        const r = await sql`UPDATE episode_queue SET scheduled_for = ${m.scheduledFor}, slot_index = ${m.slotIndex}, error_message = NULL, updated_at = now()
+                            WHERE id = ${m.id} AND user_id = ${userId} AND status = 'queued'`;
+        moved += r.count;
+      }
+      leftOver += plan.leftOver.length;
+    }
+  });
+  return { moved, leftOver };
+}
+
+/** How many queued slots are past their time (the database clock; the same rule as overdueSlots). */
+export async function overdueCount(userId: string): Promise<number> {
+  const [r] = await db()<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM episode_queue
+    WHERE user_id = ${userId} AND status = 'queued' AND scheduled_for < now() AND progress_stage IS DISTINCT FROM 'starting'`;
+  return r?.n ?? 0;
+}
+
+/** Skip: every overdue queued slot is marked skipped (status failed, "Skipped: …"), so a tick never makes it. */
+export async function skipOverdue(userId: string, now = new Date()): Promise<number> {
+  let skipped = 0;
+  await db().begin(async (tx) => {
+    const sql = tx as unknown as ReturnType<typeof db>;
+    const overdue = await overdueRows(sql, userId, now);
+    if (!overdue.length) return;
+    const r = await sql`
+      UPDATE episode_queue SET status = 'failed', error_message = ${SKIPPED_MESSAGE}, progress_percent = NULL, progress_stage = NULL, progress_detail = NULL, progress_updated_at = NULL, updated_at = now()
+      WHERE id = ANY(${overdue.map((o) => o.id)}::uuid[]) AND user_id = ${userId} AND status = 'queued'`;
+    skipped = r.count;
+  });
+  return skipped;
 }
 
 /** Retry a failed slot: posting again when its video exists, otherwise the whole slot from where it stopped. */
@@ -765,14 +834,18 @@ export async function edgePlan(id: string) {
 const linePrefix = (episodeId: string, scriptId: string, lineIndex: number, speaker: string) =>
   `${episodeId}/${scriptId}/line-${String(lineIndex + 1).padStart(2, "0")}-${speaker}-edge-`;
 
-/** A one-time upload URL for one line's Edge TTS take (WAV), or skip when the line got a take meanwhile. */
-export async function edgeUpload(id: string, lineIndex: number): Promise<{ skip: true } | { skip: false; url: string; path: string }> {
+/**
+ * A one-time upload URL for one line's Edge TTS take (an MP3 when the worker asks for ext "mp3", else a WAV from an
+ * older worker), or skip when the line got a take meanwhile.
+ */
+export async function edgeUpload(id: string, lineIndex: number, ext?: unknown): Promise<{ skip: true } | { skip: false; url: string; path: string }> {
   const { s, booth, script } = await edgeContext(id);
   const line = booth.lines[lineIndex];
   if (!line || !Number.isInteger(lineIndex)) throw new Error("Unknown line.");
   if (booth.recorded[lineIndex]) return { skip: true };
   const { signedUploadUrl } = await import("./storage");
-  const path = `${linePrefix(s.episode_id!, script.id, lineIndex, line.speaker)}${Date.now()}.wav`;
+  const { asTakeExt } = await import("./takeFormat");
+  const path = `${linePrefix(s.episode_id!, script.id, lineIndex, line.speaker)}${Date.now()}.${asTakeExt(ext)}`;
   return { skip: false, url: await signedUploadUrl(path), path };
 }
 
@@ -785,7 +858,8 @@ export async function edgeFinish(id: string, b: { lineIndex: number; path: strin
   const line = booth.lines[b.lineIndex];
   if (!line || !Number.isInteger(b.lineIndex)) throw new Error("Unknown line.");
   const prefix = linePrefix(s.episode_id!, script.id, b.lineIndex, line.speaker);
-  if (typeof b.path !== "string" || !b.path.startsWith(prefix) || !/^\d+\.wav$/.test(b.path.slice(prefix.length))) throw new Error("Unknown upload.");
+  const { WORKER_TAKE_TAIL, takeMimeOf } = await import("./takeFormat");
+  if (typeof b.path !== "string" || !b.path.startsWith(prefix) || !WORKER_TAKE_TAIL.test(b.path.slice(prefix.length))) throw new Error("Unknown upload.");
   const { objectSize } = await import("./storage");
   const size = await objectSize(b.path);
   if (!size) throw new Error(`The Edge TTS take for line ${b.lineIndex + 1} didn't arrive.`);
@@ -799,7 +873,7 @@ export async function edgeFinish(id: string, b: { lineIndex: number; path: strin
     const [{ take }] = await tx<{ take: number }[]>`SELECT COALESCE(max(take), 0) + 1 AS take FROM recordings WHERE script_id = ${script.id} AND line_index = ${b.lineIndex}`;
     await tx`
       INSERT INTO recordings (project_id, script_id, line_index, speaker, take, storage_path, mime_type, size_bytes, duration_ms, source, ai_prompt, is_selected)
-      VALUES (${s.episode_id!}, ${script.id}, ${b.lineIndex}, ${line.speaker}, ${take}, ${b.path}, 'audio/wav', ${size}, ${durationMs}, 'ai', ${mark}, true)`;
+      VALUES (${s.episode_id!}, ${script.id}, ${b.lineIndex}, ${line.speaker}, ${take}, ${b.path}, ${takeMimeOf(b.path)}, ${size}, ${durationMs}, 'ai', ${mark}, true)`;
     stored = true;
   });
   // lines still without a take after this one

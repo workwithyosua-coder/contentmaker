@@ -32,6 +32,8 @@ import {
 // a read whose object isn't in R2 yet (an older episode or asset) falls back to Supabase Storage, so no existing link
 // breaks; a delete removes both copies (so the fallback can't bring a deleted file back).
 // Production without R2: Supabase Storage (private bucket, server-side secret key, short-lived signed URLs).
+// R2_STRICT_MODE=true (once Supabase Storage is cleared out): R2 only. No Supabase Storage call at all: no fallback
+// read, sign, list or delete, no existence check before signing, and an R2 error is the request's error.
 // Local tests: STORAGE_DRIVER=local writes to ./.local-storage and serves files through /api/media (dev only).
 
 const BUCKET = "recordings";
@@ -40,8 +42,13 @@ const localPath = (objectPath: string, bucket: string) => path.join(LOCAL_DIR, b
 const local = () => process.env.STORAGE_DRIVER === "local" && !process.env.VERCEL; // never on Vercel
 const LOCAL_DIR = path.join(process.cwd(), ".local-storage");
 
-/** Supabase Storage is still reachable for the fallback (older objects, and whenever R2 fails). */
-const supabaseReady = () => Boolean(process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SECRET_KEY?.trim());
+/** R2_STRICT_MODE=true: every lookup goes straight to R2; Supabase Storage is never called (default off). */
+export const r2StrictMode = () => /^(1|true|on|yes)$/i.test(process.env.R2_STRICT_MODE?.trim() ?? "");
+const supabaseConfigured = () => Boolean(process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SECRET_KEY?.trim());
+const STRICT_NO_SUPABASE = "R2_STRICT_MODE is on, so Supabase Storage isn't used: set the four R2_* variables (or turn R2_STRICT_MODE off).";
+
+/** Supabase Storage is still reachable for the fallback (older objects, and whenever R2 fails); never in strict mode. */
+const supabaseReady = () => !r2StrictMode() && supabaseConfigured();
 
 // Circuit breaker: an R2 failure that isn't "not found" (bad keys, wrong bucket or endpoint, an outage) sends every
 // storage call to Supabase for a minute, with the real (sanitized) error in the log, instead of failing the request.
@@ -68,6 +75,19 @@ const r2 = (): R2Config | null => {
 
 /** Which backend serves storage right now (health checks, logs). */
 export const storageDriver = (): "local" | "r2" | "supabase" => (local() ? "local" : r2() ? "r2" : "supabase");
+
+export type StorageMode = "local" | "r2_strict" | "r2_with_supabase_fallback" | "supabase_only";
+/**
+ * How storage is set up (/api/health?storage=1): R2 alone (R2_STRICT_MODE, or R2 with no Supabase keys to fall back
+ * to), R2 with the Supabase fallback for older objects, or Supabase alone (no R2_* variables). The local test driver
+ * reports "local".
+ */
+export function storageMode(): StorageMode {
+  if (local()) return "local";
+  const hasR2 = Boolean(r2Config());
+  if (r2StrictMode() || (hasR2 && !supabaseConfigured())) return "r2_strict";
+  return hasR2 ? "r2_with_supabase_fallback" : "supabase_only";
+}
 
 // a positive R2 existence answer is remembered briefly, so a page signing 15 takes doesn't HEAD each one every time
 const inR2 = new Map<string, number>();
@@ -117,6 +137,7 @@ export async function r2Health() {
 }
 
 function supabase() {
+  if (r2StrictMode()) throw new Error(STRICT_NO_SUPABASE);
   const url = process.env.SUPABASE_URL?.trim();
   const key = process.env.SUPABASE_SECRET_KEY?.trim();
   if (!url || !key) throw new Error("Storage isn't configured (SUPABASE_URL / SUPABASE_SECRET_KEY missing in Vercel).");
@@ -430,6 +451,7 @@ export function publicObjectUrl(objectPath: string, bucket: string, origin?: str
 
 /** The Supabase Storage public URL of an object (the fallback for older assets not copied to R2). */
 export function supabasePublicUrl(objectPath: string, bucket: string) {
+  if (r2StrictMode()) throw new Error(STRICT_NO_SUPABASE);
   return `${process.env.SUPABASE_URL!.trim().replace(/\/$/, "")}/storage/v1/object/public/${bucket}/${objectPath}`;
 }
 

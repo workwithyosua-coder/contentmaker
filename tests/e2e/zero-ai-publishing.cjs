@@ -1,9 +1,9 @@
 // Browser test: approve, edit captions, post and schedule with no AI at all, on a 390 px phone. Gemini is the only AI
 // the app calls (Anthropic is gone); this starts its own fake Gemini API on :4012 that answers every request with a
-// 429 quota error and counts the requests. Needs:
-//   node tests/e2e/tiktok-mock.cjs                     (TikTok Content Posting API on :4020)
-//   the app on PORT (default 3007), started with GEMINI_API_KEY=x GEMINI_API_BASE=http://localhost:4012
-//   TIKTOK_API_BASE=http://localhost:4020 TOKEN_ENCRYPTION_KEY=<32 bytes b64> APP_PASSWORD=... DATABASE_URL=...
+// 429 quota error and counts the requests. TikTok is hand-off only: a legacy TikTok account (with stored tokens) and
+// a legacy queued TikTok post are seeded, and must be ignored / parked. Needs the app on PORT (default 3007), started
+// with GEMINI_API_KEY=x GEMINI_API_BASE=http://localhost:4012 TOKEN_ENCRYPTION_KEY=<32 bytes b64> APP_PASSWORD=...
+// DATABASE_URL=...
 const http = require('http');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -61,9 +61,14 @@ async function seed(userId, title, custom) {
   }
   const epA = await seed(u.id, 'Mie Pedas Level 10 (AI fails)', false);
   const epB = await seed(u.id, 'Mie Pedas Level 10', false);
+  // a TikTok post queued before TikTok became hand-off only, on the legacy TikTok account
+  const [ttAcct] = await sql`SELECT id FROM social_accounts WHERE external_account_id = 'zeroai-tiktok'`;
+  const [vidB] = await sql`SELECT id FROM episode_videos WHERE project_id = ${epB}`;
+  await sql`INSERT INTO episode_publications (project_id, video_id, platform, social_account_id, status, caption, run_after)
+            VALUES (${epB}, ${vidB.id}, 'tiktok', ${ttAcct.id}, 'queued', ${sql.json({ text: 'legacy' })}, now())`;
 
   const b = await chromium.launch();
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true });
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true, permissions: ['clipboard-read', 'clipboard-write'] });
   const p = await ctx.newPage();
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
@@ -89,11 +94,11 @@ async function seed(userId, title, custom) {
     await p.waitForTimeout(1000);
     await p.reload();
   }
-  await p.waitForFunction(() => document.querySelector('textarea[name="tiktok.text"]')?.value.length > 0, null, { timeout: 20000 });
+  await p.waitForFunction(() => document.querySelector("textarea[data-tiktok-caption]")?.value.length > 0, null, { timeout: 20000 });
   check('Gemini down: the AI path did call Gemini (the mock works)', aiCalls > 0, `${aiCalls} call(s)`);
   // non-empty alerts only: Next's route announcer is an always-mounted, empty role=alert region
   const alerts = (await p.locator('[role=alert]').allInnerTexts()).filter((t) => t.trim());
-  const fallbackCaption = await p.locator('textarea[name="tiktok.text"]').inputValue();
+  const fallbackCaption = await p.locator("textarea[data-tiktok-caption]").inputValue();
   check('Gemini down: the rule-based captions fill in, no error card', alerts.length === 0 && fallbackCaption.startsWith('Mie Pedas Level 10'), JSON.stringify({ alerts, caption: fallbackCaption.slice(0, 80) }));
   await p.screenshot({ path: `${OUT}/zero-ai-1-gemini-fallback.png`, fullPage: false });
 
@@ -123,20 +128,37 @@ async function seed(userId, title, custom) {
   check('no horizontal overflow before approval', (await overflow()) <= 0);
   await p.keyboard.press('Enter');
   await p.waitForFunction(() => document.querySelector('textarea[name="instagram.text"]')?.value.length > 0, null, { timeout: 20000 });
-  const tt = await p.locator('textarea[name="tiktok.text"]').inputValue();
+  const tt = await p.locator('textarea[data-tiktok-caption]').inputValue();
   const ytTitle = await p.locator('input[name="youtube.title"]').inputValue();
   const ytText = await p.locator('textarea[name="youtube.text"]').inputValue();
   const igText = await p.locator('textarea[name="instagram.text"]').inputValue();
   check('default TikTok caption: the search keywords, then a comment question', tt.startsWith('Mie Pedas Level 10: Mie pedas level 10 itu kemenangan') && /\?/.test(tt.split('\n')[0]), tt.split('\n')[0]);
   check('default YouTube title ≤ 60, #Shorts in the description', ytTitle.length <= 60 && !/#shorts/i.test(ytTitle) && /#Shorts/.test(ytText), ytTitle);
   check('default Instagram first line is the DM share', /^Kirim ke /.test(igText), igText.split('\n')[0]);
-  check('post / schedule unlocked', !(await p.locator('button:text-is("Post now to selected")').isDisabled()) || (await p.locator('text=TikTok: choose who can watch').count()) > 0);
+  check('post / schedule unlocked', !(await p.locator('button:text-is("Post now to selected")').isDisabled()));
+  // TikTok: never a "Post now" target (the legacy TikTok account with stored tokens is ignored), only the hand-off
+  check('TikTok is not an API post target (no Post to TikTok switch, no privacy picker)', (await p.getByLabel('Post to TikTok').count()) === 0 && (await p.locator('select[name="tiktok.privacy"]').count()) === 0 && (await p.locator('input[name="tiktok.present"]').count()) === 0);
+  const handoff = p.locator('[data-tiktok-handoff]');
+  check('TikTok hand-off: Download MP4, Copy caption, Save caption, Copy pinned comment', (await handoff.locator('a[data-tiktok-download]').count()) === 1 && (await handoff.locator('button[data-tiktok-copy-caption]').count()) === 1 && (await handoff.locator('button[data-tiktok-save]').count()) === 1 && (await handoff.locator('button[data-copy-pinned]').count()) === 1);
+  await handoff.locator('button[data-tiktok-copy-caption]').click();
+  await handoff.locator('text=Caption copied.').waitFor();
+  check('Copy caption puts the TikTok caption on the clipboard', (await p.evaluate(() => navigator.clipboard.readText())) === tt.trim());
+  await handoff.locator('[data-copy-pinned]').click();
+  check('Copy pinned comment copies it', (await p.evaluate(() => navigator.clipboard.readText())).length > 10);
+  check('Save caption is off until the caption changes', await handoff.locator('button[data-tiktok-save]').isDisabled());
+  await handoff.locator('textarea[data-tiktok-caption]').fill('Mie pedas level 10: kemenangan atau siksaan? #MiePedas');
+  await handoff.locator('button[data-tiktok-save]').click();
+  await handoff.locator('text=TikTok caption saved.').waitFor({ timeout: 20000 });
+  const [savedTt] = await sql`SELECT publish_settings -> 'tiktok' AS t FROM content_projects WHERE id = ${epB}`;
+  check('the edited TikTok caption is saved (never enabled as a post target)', savedTt.t?.text === 'Mie pedas level 10: kemenangan atau siksaan? #MiePedas' && savedTt.t?.enabled === false, JSON.stringify(savedTt.t));
+  const handoffSmall = await handoff.evaluate((el) => [...el.querySelectorAll('a, button')].filter((x) => x.offsetParent).map((x) => ({ t: x.textContent.trim(), h: x.getBoundingClientRect().height })).filter((x) => x.h < 44));
+  check('TikTok hand-off tap targets ≥ 44 px', handoffSmall.length === 0, JSON.stringify(handoffSmall));
 
   // open every drawer, then measure the phone layout
   for (const d of await p.locator('details:has(summary:text("Caption and settings"))').all()) await d.evaluate((el) => (el.open = true));
   check('no horizontal overflow with every drawer open', (await overflow()) <= 0, `${await overflow()} px`);
   const labels = await p.locator('label[for$="-text"], label[for$="-title"]').allInnerTexts();
-  check('every caption field has a label', labels.length >= 6, labels.join(' | '));
+  check('every caption field has a label', labels.length >= 5, labels.join(' | '));
   const small = await p.evaluate(() => {
     const card = document.querySelector('#shared-caption').closest('form').parentElement;
     return [...card.querySelectorAll('button, summary, select, input[type=datetime-local]')]
@@ -145,31 +167,31 @@ async function seed(userId, title, custom) {
       .filter((x) => x.h < 44);
   });
   const counted = await p.evaluate(() => document.querySelector('#shared-caption').closest('form').parentElement.querySelectorAll('button, summary, select').length);
-  check('tap targets ≥ 44 px in the publish card', small.length === 0 && counted >= 8, `${counted} controls; too small: ${JSON.stringify(small)}`);
+  // three API platforms (TikTok is the hand-off below): 3 drawers, the YouTube visibility, Apply, Post now, Schedule
+  check('tap targets ≥ 44 px in the publish card', small.length === 0 && counted >= 7, `${counted} controls; too small: ${JSON.stringify(small)}`);
 
   // shared caption → every selected platform
   await p.fill('#shared-caption', 'Tim Uco atau Tim Ocu? Mie pedas level 10 menurut sains.');
   await p.click('button:text-is("Apply to selected platforms")');
-  const applied = await Promise.all(['tiktok', 'instagram', 'facebook', 'youtube'].map((x) => p.locator(`textarea[name="${x}.text"]`).inputValue()));
-  check('shared caption applied to all four platforms', applied.every((v) => v.startsWith('Tim Uco atau Tim Ocu?')));
+  const applied = await Promise.all(['instagram', 'facebook', 'youtube'].map((x) => p.locator(`textarea[name="${x}.text"]`).inputValue()));
+  check('shared caption applied to the three API platforms', applied.every((v) => v.startsWith('Tim Uco atau Tim Ocu?')));
   await p.fill('textarea[name="instagram.text"]', 'Override khusus Instagram.');
-  check('per-platform override kept', (await p.locator('textarea[name="tiktok.text"]').inputValue()).startsWith('Tim Uco') && (await p.locator('textarea[name="instagram.text"]').inputValue()) === 'Override khusus Instagram.');
+  check('per-platform override kept', (await p.locator('textarea[name="facebook.text"]').inputValue()).startsWith('Tim Uco') && (await p.locator('textarea[name="instagram.text"]').inputValue()) === 'Override khusus Instagram.');
   check('character count shown', (await p.locator('text=/^26 \\/ 2,200$/').count()) === 1);
 
   // empty state: blank required fields block posting with inline errors
   await p.fill('input[name="youtube.title"]', '');
   await p.locator('input[name="youtube.title"]').blur();
   check('inline error on a cleared YouTube title', (await p.locator('text=YouTube Shorts: write a title.').count()) > 0);
-  await p.fill('textarea[name="tiktok.text"]', '');
-  await p.selectOption('select[name="tiktok.privacy"]', 'MUTUAL_FOLLOW_FRIENDS');
+  await p.fill('textarea[name="facebook.text"]', '');
   await p.click('button:text-is("Post now to selected")');
   await p.waitForSelector('text=/Fix these 2 captions before posting/');
   check('post blocked with a summary of blank captions', true);
   const focused = await p.evaluate(() => document.activeElement?.getAttribute('name'));
-  check('focus moved to the first blank field', focused === 'tiktok.text', focused);
+  check('focus moved to the first blank field', focused === 'youtube.title', focused);
   await p.screenshot({ path: `${OUT}/zero-ai-3-validation.png` });
   await p.fill('input[name="youtube.title"]', 'Mie Pedas Level 10');
-  await p.fill('textarea[name="tiktok.text"]', 'Mie pedas level 10: menang atau siksa?');
+  await p.fill('textarea[name="facebook.text"]', 'Tim Uco atau Tim Ocu? Mie pedas level 10: menang atau siksa?');
 
   // schedule, cancel, post now
   const t = new Date(Date.now() + 26 * 3600_000 + 7 * 3600_000).toISOString().slice(0, 16); // tomorrow, WIB
@@ -191,6 +213,15 @@ async function seed(userId, title, custom) {
   check('loading: post button disabled with not-allowed cursor', busy.disabled && busy.cursor === 'not-allowed', JSON.stringify(busy));
   await p.waitForSelector('text=/Publishing to /', { timeout: 30000 });
   check('post now works', true);
+  // the legacy queued TikTok post was parked by the publishing worker, never sent
+  for (let i = 0; i < 40; i++) {
+    const [lt] = await sql`SELECT status FROM episode_publications WHERE project_id = ${epB} AND platform = 'tiktok'`;
+    if (lt?.status === 'idle') break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  const [legacy] = await sql`SELECT status, error FROM episode_publications WHERE project_id = ${epB} AND platform = 'tiktok'`;
+  check('a legacy queued TikTok post is parked as a hand-off (idle), not posted', legacy?.status === 'idle' && /hand-off only/.test(legacy.error ?? ''), JSON.stringify(legacy));
+  check('posting never names TikTok', !/TikTok/.test(await p.locator('text=/Publishing to /').innerText()));
   await p.unroute('**/create/**');
   await p.screenshot({ path: `${OUT}/zero-ai-4-posted.png`, fullPage: true });
   check('ZERO AI calls: approve without AI, edit, validate, schedule, post', aiCalls === 0, `${aiCalls} call(s)`);
@@ -233,7 +264,7 @@ async function seed(userId, title, custom) {
   await p.click('button:text("Save episode (No AI)")');
   await p.waitForURL(/\/create\/[0-9a-f-]+$/, { timeout: 30000 });
   await p.waitForSelector('#shared-caption');
-  const manualCaption = await p.locator('textarea[name="tiktok.text"]').inputValue();
+  const manualCaption = await p.locator('textarea[data-tiktok-caption]').inputValue();
   check('manual episode: pre-approved with default captions', manualCaption.startsWith('Bubur diaduk vs nggak diaduk'), manualCaption.split('\n')[0]);
   check('manual episode: no approve step left', (await p.locator('button:text-is("Approve script & write captions with Gemini")').count()) === 0);
   check('manual episode: zero AI calls', aiCalls === 0, `${aiCalls} call(s)`);

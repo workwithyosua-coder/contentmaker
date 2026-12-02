@@ -1,12 +1,16 @@
-# Connecting TikTok, Instagram, Facebook and YouTube Shorts
+# Connecting Instagram, Facebook and YouTube Shorts
 
-Three developer setups cover all four platforms:
+Two developer setups cover the three platforms the app posts to:
 
 | Setup | Covers | Where |
 |---|---|---|
-| A. TikTok for Developers | TikTok | developers.tiktok.com |
 | B. Meta for Developers | Instagram + Facebook | developers.facebook.com |
 | C. Google Cloud | YouTube Shorts | console.cloud.google.com |
+
+**TikTok needs no setup.** TikTok's Content Posting API doesn't give production access to a personal studio app, so
+TikTok is a hand-off: on an episode (or a finished Schedule slot) tap **Download MP4**, **Copy caption** and **Copy
+pinned comment**, post it in the TikTok app, then log its numbers under **Insights → Log TikTok metrics**. No TikTok
+login, no TikTok keys.
 
 Each one ends with a **Client ID** and a **Client Secret**. Put them in **Vercel → contentmaker → Environment Variables**
 (same way as `APP_PASSWORD`, tick Production, mark Sensitive). **Never paste secrets in chat.**
@@ -25,7 +29,6 @@ Redirect (callback) URLs:
 
 | Platform | Redirect URL |
 |---|---|
-| TikTok | `https://contentmaker-lime.vercel.app/api/connect/tiktok/callback` |
 | Instagram + Facebook | `https://contentmaker-lime.vercel.app/api/connect/meta/callback` |
 | YouTube | `https://contentmaker-lime.vercel.app/api/connect/youtube/callback` |
 
@@ -40,36 +43,6 @@ Platform screens change often. If a button has a different name, look for the cl
 - **Facebook:** you need a **Facebook Page** for your content (apps cannot post to a personal profile).
   If you don't have one: Facebook → ☰ → *Pages* → *Create*.
 - **YouTube:** you need a YouTube **channel** on the Google account you'll use.
-- **TikTok:** your normal account is fine.
-
----
-
-## A. TikTok (do this first, since its review takes longest)
-
-1. Go to **developers.tiktok.com** → **Log in** with your TikTok account → accept the developer terms.
-2. Top right: **Manage apps** → **Connect an app** (or **Create app**). If asked, choose **Individual**.
-3. **App details**
-   - App name: `Studio Content` (TikTok rejects names containing "TikTok")
-   - Icon: upload `icon-512.png` (link above)
-   - Category: *Productivity* / *Utilities*
-   - Description: `Personal tool to plan, edit, publish and analyze my own TikTok videos.`
-   - Terms of Service URL and Privacy Policy URL: links above
-   - Platforms: **Web**, website URL: link above
-   - If it asks you to **verify the URL / domain** with a file: download the file and send it to Claude in chat
-     (it's not a secret). Claude adds it to the site.
-4. **Add products:** **Login Kit**, **Content Posting API** (turn on *Direct Post* if offered), and **Display API**
-   (some layouts don't list Display API separately; then its scopes appear under Login Kit).
-5. **Login Kit → Redirect URI:** the TikTok redirect URL above.
-6. **Scopes:** tick `user.info.basic`, `user.info.profile`, `user.info.stats`, `video.list`, `video.upload`, `video.publish`.
-7. **Sandbox** (lets you test without review): open the **Sandbox** tab → *Create sandbox* → **Target users** →
-   add your own TikTok account.
-8. Copy the **Client key** and **Client secret** (the sandbox has its own pair, so use those for now) into Vercel:
-   - `TIKTOK_CLIENT_KEY`
-   - `TIKTOK_CLIENT_SECRET`
-9. **Don't submit for review yet.** TikTok wants a demo video of the working app. We'll record it once Claude has
-   built the connection.
-
-> Until TikTok approves the app, videos it posts are **private (only you)**. Analytics work right away.
 
 ---
 
@@ -126,6 +99,6 @@ Prerequisites: Instagram is a **professional** (Creator/Business) account and is
 
 ## Checklist: Vercel variables when everything is done
 
-`TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `META_APP_ID`, `META_APP_SECRET`, `META_LOGIN_CONFIG_ID`,
-`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
+`META_APP_ID`, `META_APP_SECRET`, `META_LOGIN_CONFIG_ID`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
+(`TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET` are no longer read; delete them from Vercel whenever convenient.)
 Then tell Claude, who redeploys and adds a **Connect** button for each platform on the Accounts screen.

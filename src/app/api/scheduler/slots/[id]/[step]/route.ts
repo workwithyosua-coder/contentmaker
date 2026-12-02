@@ -37,7 +37,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/scheduler/s
       return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: isDbPoolError(e) ? 503 : 500 });
     }
   }
-  const b = raw as { error?: string; runUrl?: string; lineIndex?: number; path?: string; durationMs?: number; name?: string; ok?: boolean };
+  const b = raw as { error?: string; runUrl?: string; lineIndex?: number; path?: string; durationMs?: number; name?: string; ok?: boolean; ext?: string };
   try {
     let out: unknown;
     if (step === "script") out = await scriptSlot(id, b.runUrl ?? null);
@@ -47,7 +47,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/scheduler/s
     else if (step === "prop-upload") out = await propUpload(id, String(b.name ?? ""));
     else if (step === "prop-finish") out = await propFinish(id, String(b.name ?? ""), b.ok === true, typeof b.error === "string" ? b.error : undefined);
     else if (step === "edge-plan") out = await edgePlan(id);
-    else if (step === "edge-upload") out = await edgeUpload(id, Number(b.lineIndex));
+    else if (step === "edge-upload") out = await edgeUpload(id, Number(b.lineIndex), b.ext);
     else if (step === "edge-finish") out = await edgeFinish(id, { lineIndex: Number(b.lineIndex), path: String(b.path ?? ""), durationMs: typeof b.durationMs === "number" ? b.durationMs : null });
     else if (step === "render") out = await startSlotRender(id);
     else if (step === "finish") out = await finishSlot(id);

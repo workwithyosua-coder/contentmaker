@@ -15,7 +15,16 @@ export type PlatformCaptions = {
 };
 
 export type PublishPlatform = "youtube" | "tiktok" | "instagram" | "facebook";
+/** Every platform that gets a caption (TikTok's is for the hand-off: copied, never sent by the app). */
 export const PUBLISH_PLATFORMS: PublishPlatform[] = ["tiktok", "instagram", "youtube", "facebook"];
+
+/** Platforms the app posts to through their APIs. TikTok is hand-off only: Download MP4, Copy caption, post in the app. */
+export type ApiPlatform = Exclude<PublishPlatform, "tiktok">;
+export const API_PLATFORMS: ApiPlatform[] = ["instagram", "youtube", "facebook"];
+export const isApiPlatform = (p: string): p is ApiPlatform => (API_PLATFORMS as string[]).includes(p);
+
+/** What a legacy TikTok publication (queued before TikTok became hand-off only) is parked with. */
+export const TIKTOK_HANDOFF_NOTE = "TikTok is hand-off only: download the MP4 and post it in the TikTok app with the copied caption.";
 
 const tags = (h: string[]) => h.map((t) => `#${t.replace(/^#/, "").replace(/\s+/g, "")}`).join(" ");
 /** Paragraphs separated by a blank line, skipping empty ones. */
