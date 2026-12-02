@@ -13,10 +13,9 @@ import { storedDirection } from "@/lib/manualScriptParser";
 import type { DeliveryPreset, VoiceProvider } from "@/lib/voice/acting";
 import { VoiceProviderPicker } from "./voice-provider";
 import { BeatTable, type TableLine } from "./beat-inspector";
-import { NewEpisodeForm, Status } from "./episode-ui";
+import { Status } from "./episode-ui";
 
-// Create page, "New episode" card: the writers' room pitch (AI) or, behind "Use my own script (No AI)", the Manual
-// Composer: title, style, script and direction → Parse & preview beats (in the browser, by fixed rules) → editable
+// Create page, "New episode" card: the Manual Composer: title, style, script and direction → Parse & preview beats (in the browser, by fixed rules) → editable
 // beat list + asset readiness (uploads go to Supabase Storage) → Save episode (No AI). Nothing in the composer or its
 // save path calls an LLM, and the dialogue is saved exactly as written.
 
@@ -40,68 +39,25 @@ LINE-BY-LINE VISUAL, ON-SCREEN TEXT & SFX CUES
 - Line 1 (Uco): SFX: record scratch · on screen: "KRIMINAL!"
 - Line 2 (Ocu): Prop: bubur-unmixed · Callout: ayam, cakwe`;
 
-/** The "New episode" card: idea pitch by default, the Manual Composer behind its button. Both stay mounted (drafts kept). */
+/** The "New episode" card: the Manual Composer (your own script, no AI). */
 export function NewEpisodeCard({
-  pitchAction,
   attached,
   assetUrls,
   studio = [],
 }: {
-  pitchAction: (prev: StepResult, form: FormData) => Promise<StepResult>;
   attached: { props: string[]; sfx: string[] };
   assetUrls: Urls;
   /** global Studio Assets status (angry sprites, urgent BGM) */
   studio?: StudioAssetStatus[];
 }) {
-  const [mode, setMode] = useState<"pitch" | "manual">("pitch");
-  const manualTop = useRef<HTMLButtonElement>(null);
-  const ownButton = useRef<HTMLButtonElement>(null);
-  return (
-    <div>
-      <div hidden={mode !== "pitch"}>
-        <NewEpisodeForm action={pitchAction} />
-        <div role="separator" aria-orientation="horizontal" className="my-4 flex items-center gap-3 text-xs text-muted">
-          <span aria-hidden className="h-px flex-1 bg-border" />
-          or
-          <span aria-hidden className="h-px flex-1 bg-border" />
-        </div>
-        <button
-          ref={ownButton}
-          type="button"
-          className="btn btn-secondary w-full cursor-pointer"
-          onClick={() => {
-            setMode("manual");
-            requestAnimationFrame(() => manualTop.current?.focus());
-          }}
-        >
-          Use my own script (No AI)
-        </button>
-      </div>
-      <div hidden={mode !== "manual"}>
-        <ManualComposer
-          backRef={manualTop}
-          onBack={() => {
-            setMode("pitch");
-            requestAnimationFrame(() => ownButton.current?.focus());
-          }}
-          attached={attached}
-          assetUrls={assetUrls}
-          studio={studio}
-        />
-      </div>
-    </div>
-  );
+  return <ManualComposer attached={attached} assetUrls={assetUrls} studio={studio} />;
 }
 
 function ManualComposer({
-  onBack,
-  backRef,
   attached,
   assetUrls,
   studio = [],
 }: {
-  onBack: () => void;
-  backRef: React.RefObject<HTMLButtonElement | null>;
   attached: { props: string[]; sfx: string[] };
   assetUrls: Urls;
   /** global Studio Assets status (angry sprites, urgent BGM) */
@@ -180,9 +136,6 @@ function ManualComposer({
 
   return (
     <div className="space-y-4">
-      <button ref={backRef} type="button" className="btn btn-secondary cursor-pointer" onClick={onBack} disabled={saving}>
-        <span aria-hidden>←</span> Back to idea pitch
-      </button>
       <fieldset disabled={saving} className="min-w-0 space-y-4">
         <legend className="text-sm font-semibold">Use my own script (No AI)</legend>
         <div>

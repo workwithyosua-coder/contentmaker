@@ -19,7 +19,7 @@ on:
         required: false
         default: ""
       voice:
-        description: "rvc = convert Own Voice lines with RVC first; none = render only"
+        description: "rvc = convert Own Voice (gemini_tts_rvc) lines with RVC first; none = render only (gemini_tts)"
         required: false
         default: none
         type: choice
@@ -85,6 +85,9 @@ jobs:
           key: remotion-browser-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       # ---- Stage B (Own Voice): RVC v2 on CPU ------------------------------------------------------------------
+      # `voice` comes from the episode's voice_provider (voiceStage in src/lib/renderWorker.ts): it is "rvc" only for
+      # gemini_tts_rvc with takes left to convert, so a gemini_tts render skips Python, the RVC virtualenv and the
+      # HuBERT / RMVPE checkpoint downloads entirely
       - uses: actions/setup-python@v5
         if: env.VOICE == 'rvc'
         with:

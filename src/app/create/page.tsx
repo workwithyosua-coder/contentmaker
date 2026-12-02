@@ -2,13 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { AutoRefresh, NewEpisodeForm } from "@/components/episode-ui";
+import { AutoRefresh } from "@/components/episode-ui";
 import { SetupNotice } from "@/components/setup-notice";
-import { VoicesCard } from "@/components/voices-card";
 import { Card, EmptyState } from "@/components/ui";
 import { listEpisodes } from "@/lib/episodes";
+import { affiliateEnabled } from "@/lib/flags";
 import { getOwner } from "@/lib/queries";
-import { createEpisodeAction } from "./actions";
 import { NewEpisodeCard } from "@/components/manual-import";
 import { listAttachedAssets } from "@/lib/attached-assets";
 import { listStudioAssets, videoAssetUrls } from "@/lib/studio-assets";
@@ -35,25 +34,39 @@ export default function CreatePage() {
     <>
       <header className="mb-4">
         <h1 className="text-2xl font-semibold">Create</h1>
-        <p className="text-sm text-muted">Pitch ideas with the writers&apos; room, or paste your own script and render directly.</p>
+        <p className="text-sm text-muted">
+          Paste your own script and render it directly (no AI). For an episode Gemini writes, add the topic to a slot on{" "}
+          <Link href="/schedule" className="text-link underline">
+            Schedule
+          </Link>{" "}
+          and press Run slot now.
+        </p>
       </header>
       <div className="space-y-4">
         <Card title="New episode">
-          <Suspense fallback={<NewEpisodeForm action={createEpisodeAction} />}>
-            <NewEpisodeModes />
-          </Suspense>
-        </Card>
-        <Card title="Affiliate Debate">
           <Suspense
             fallback={
               <p role="status" aria-busy="true" className="text-sm text-muted">
-                Loading products...
+                Loading the composer...
               </p>
             }
           >
-            <AffiliateDebateCard />
+            <NewEpisodeModes />
           </Suspense>
         </Card>
+        {affiliateEnabled() && (
+          <Card title="Affiliate Debate">
+            <Suspense
+              fallback={
+                <p role="status" aria-busy="true" className="text-sm text-muted">
+                  Loading products...
+                </p>
+              }
+            >
+              <AffiliateDebateCard />
+            </Suspense>
+          </Card>
+        )}
         <Suspense
           fallback={
             <div className="h-40 animate-pulse rounded-card bg-surface-2" />
@@ -66,7 +79,7 @@ export default function CreatePage() {
   );
 }
 
-/** Idea pitch (writers' room, AI) or "Use my own script (No AI)"; the composer needs the uploaded props / SFX. */
+/** The Manual Composer (your own script, no AI); it needs the uploaded props / SFX. */
 async function NewEpisodeModes() {
   await connection();
   const [attached, assetUrls, studio] = await Promise.all([
@@ -74,7 +87,7 @@ async function NewEpisodeModes() {
     videoAssetUrls().catch(() => ({ props: {} as Record<string, string>, sfx: {} as Record<string, string>, cast: {} as Record<string, string> })),
     listStudioAssets().catch(() => []),
   ]);
-  return <NewEpisodeCard pitchAction={createEpisodeAction} attached={attached} assetUrls={assetUrls} studio={studio} />;
+  return <NewEpisodeCard attached={attached} assetUrls={assetUrls} studio={studio} />;
 }
 
 async function Episodes() {
@@ -89,13 +102,9 @@ async function Episodes() {
   const episodes = await listEpisodes(owner.id);
   if (!episodes.length) {
     return (
-      <>
-        <EmptyState title="No episodes yet">
-          Type a topic above and the writers&apos; room pitches 5 ideas. Pick
-          one and it fact-checks and writes the script.
-        </EmptyState>
-        <Voices ownerId={owner.id} />
-      </>
+      <EmptyState title="No episodes yet">
+        Paste a script above and save it, or run a Gemini-written slot on Schedule.
+      </EmptyState>
     );
   }
   const working = episodes.some((e) =>
@@ -128,17 +137,7 @@ async function Episodes() {
           ))}
         </ul>
       </Card>
-      <Voices ownerId={owner.id} />
     </>
-  );
-}
-
-/** The voices card waits on ElevenLabs; it streams in separately so the episode list never waits for it. */
-function Voices({ ownerId }: { ownerId: string }) {
-  return (
-    <Suspense fallback={<div className="h-32 animate-pulse rounded-card bg-surface-2" aria-label="Loading AI voices" />}>
-      <VoicesCard ownerId={ownerId} />
-    </Suspense>
   );
 }
 

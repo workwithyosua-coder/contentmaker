@@ -60,10 +60,10 @@ export function applyOverrides(text: string, overrides: readonly PronunciationOv
  *   edge        "Uco" / "Ocu" as plain Indonesian words (c = /tʃ/). The hyphenated "U-co" made Edge's Indonesian
  *               voice read "co" as a separate token, "ko": the 1:19 outro of the "100 lamaran" episode ("kayak Uco",
  *               "follow @uco.ocu") was an Edge line and said "Uko"
- *   elevenlabs  "U-co": split so it isn't slurred into "Ucu"
+ *   base        "U-co": the shared rules before any engine tweak
  * Every occurrence is a whole word ("kayak Uco" too, not "Ucok").
  */
-export function ttsText(text: string, voice: "gemini" | "edge" | "elevenlabs" = "elevenlabs", overrides: readonly PronunciationOverride[] = []): string {
+export function ttsText(text: string, voice: "gemini" | "edge" | "base" = "base", overrides: readonly PronunciationOverride[] = []): string {
   let out = applyOverrides(text, overrides).replace(ACRONYM_RX, (m) => ACRONYMS[m]);
   for (const [re, to] of RULES) out = out.replace(re, to);
   if (voice === "gemini") out = out.replace(/\bU-co\b/g, "Ucho").replace(/\bOcu\b/gi, "Ochu");

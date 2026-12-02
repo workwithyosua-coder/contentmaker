@@ -8,6 +8,7 @@ import { TunablesForm } from "@/components/insights/tunables-form";
 import { Pronunciations } from "@/components/insights/pronunciations";
 import { getOverrides, getTunablesState, leaderboard, listLessons, loggableEpisodes } from "@/lib/insights/server";
 import { LESSON_CAP } from "@/lib/insights/playbook";
+import { affiliateEnabled } from "@/lib/flags";
 import { formatSharePct, sharePct, shareTier, SHARE_STRONG_PCT, SHARE_VIRAL_PCT } from "@/lib/insights/score";
 import {
   addPronunciationAction,
@@ -88,11 +89,14 @@ export default function InsightsPage() {
         </Suspense>
       </Section>
 
-      <Section id="affiliate" title="Affiliate Conversions">
-        <Suspense fallback={<Loading what="affiliate conversions" />}>
-          <AffiliateBody />
-        </Suspense>
-      </Section>
+      {/* hidden unless the Affiliate feature flag is on (src/lib/flags.ts) */}
+      {affiliateEnabled() && (
+        <Section id="affiliate" title="Affiliate Conversions">
+          <Suspense fallback={<Loading what="affiliate conversions" />}>
+            <AffiliateBody />
+          </Suspense>
+        </Section>
+      )}
 
       <Section id="pronunciation" title="Pronunciation Dictionary">
         <Suspense fallback={<Loading what="the dictionary" />}>

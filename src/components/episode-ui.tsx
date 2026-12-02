@@ -1,6 +1,5 @@
 "use client";
 
-import { VoiceProviderPicker } from "./voice-provider";
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useState } from "react";
 import type { StepResult } from "@/app/create/actions";
@@ -46,56 +45,6 @@ export function StepButton({
         {pending ? pendingLabel : label}
       </button>
       <Status state={state} />
-    </form>
-  );
-}
-
-export function NewEpisodeForm({ action }: { action: (prev: StepResult, form: FormData) => Promise<StepResult> }) {
-  const [state, run, pending] = useActionState(action, null);
-  return (
-    <form action={run} className="space-y-3">
-      <label htmlFor="direction" className="label">
-        Topic or direction
-      </label>
-      <textarea
-        id="direction"
-        name="direction"
-        required
-        rows={3}
-        placeholder="e.g. Is coffee actually bad for you?  ·  Tax on sugary drinks  ·  Why Indonesians love instant noodles  ·  anything in this week's news"
-        className="field"
-      />
-      <VoiceProviderPicker provider="gemini_tts" preset="standard" />
-      <div className="flex flex-wrap items-center gap-3">
-        <button disabled={pending} className={VARIANT.primary}>
-          {pending ? "Starting…" : "Pitch me 5 ideas"}
-        </button>
-        <Status state={state} />
-      </div>
-    </form>
-  );
-}
-
-export function ReviseForm({ action }: { action: (prev: StepResult, form: FormData) => Promise<StepResult> }) {
-  const [state, run, pending] = useActionState(action, null);
-  return (
-    <form action={run} className="space-y-2">
-      <label htmlFor="feedback" className="label">
-        What should change?
-      </label>
-      <textarea
-        id="feedback"
-        name="feedback"
-        rows={2}
-        placeholder="e.g. make Ocu darker, shorter ending, more about the price, funnier hook…"
-        className="field"
-      />
-      <div className="flex flex-wrap items-center gap-3">
-        <button disabled={pending} className={VARIANT.secondary}>
-          {pending ? "Starting…" : "Revise script"}
-        </button>
-        <Status state={state} />
-      </div>
     </form>
   );
 }

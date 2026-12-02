@@ -120,7 +120,7 @@ Raw views are misleading across platforms and account sizes, so the dashboard ra
 ### Nice-to-have
 - **PySceneDetect** (shot boundaries) and **MediaPipe** (face tracking for auto-reframe)
 - Stock b-roll: **Pexels / Pixabay API**. Music: **Epidemic Sound** or another licensed library (don't use unlicensed trending audio in automated renders)
-- AI b-roll / voice: **Veo / Runway / Kling** for generated shots, **ElevenLabs** for voiceover
+- AI b-roll: **Veo / Runway / Kling** for generated shots
 - Observability: **Langfuse** or OpenTelemetry for agent traces, **Sentry** for app errors
 - Secrets: encrypt OAuth tokens (KMS / Supabase Vault)
 
@@ -185,26 +185,23 @@ Each tool gets the job it is best at. The automated video renderer stays Remotio
 ## 7c. Voices, animation, storage (Uco & Ocu episodes)
 
 ```
-script (Writers' room, with a `delivery` note per line)
+script (Gemini scheduler, or pasted with Manual / Exact Import)
    │
    ├─► Recording booth ── you record a line ──────────────┐
    │                                                       ├─► recordings (one selected take per line;
-   └─► AI voices (ElevenLabs) ── cloned Uco / Ocu voice ──┘     source = booth | upload | ai)
-                                                                 │
+   └─► AI voices: Gemini TTS (default) ────────────────────┘     source = booth | upload | ai)
+       Own Voice: Gemini TTS take → RVC in the worker            │
+       Edge TTS: automatic fallback on a Gemini 429              │
 video/render.mts (Remotion) ◄── /api/render/:id (token) ─────────┘
-   │  trims silence, levels loudness, animates per video/STYLE.md, renders 1080x1920
+   │  trims silence, levels loudness, animates per video/STYLE.md, renders 1080x1920 (Koran Kinetik)
    └─► /api/render/:id/video/part + /complete ─► private storage ─► episode page (+ Google Drive copy)
 ```
 
-**AI voices (ElevenLabs).** One instant voice clone per character, made from your own booth takes
-(Accounts → AI voices), or a voice ID you made on elevenlabs.io (for example a Professional Voice Clone).
-In the booth, "Voice the missing lines with AI" sends each line to Eleven v3 with delivery tags built from the
-character, the line's expression, inner-thought flag and the writer's `delivery` note
-(`src/lib/voice/direction.ts`, e.g. `[deadpan] [flat]` for Ocu, `[furious] [shouting]` for Uco, `[whispers]`
-for inner thoughts). The audio is saved as a normal take with `source = 'ai'` and the exact prompt in
-`recordings.ai_prompt`, so mixing AI and recorded lines in one episode works, and nothing downstream changed.
-Key: `ELEVENLABS_API_KEY` in Vercel. Cost: Starter plan (about $6/month) includes instant cloning; one
-55-second episode is roughly 700 characters.
+**AI voices.** `voice_provider` is `gemini_tts` (the default) or `gemini_tts_rvc` (Own Voice: the Gemini take
+converted to your voice by RVC in the render worker; the workflows install RVC only for these episodes). Edge TTS
+is never picked; it only stands in after a Gemini rate limit. A stored provider that is no longer offered
+(`elevenlabs`) reads back as `gemini_tts`. Takes are saved with `source = 'ai'` and the exact prompt in
+`recordings.ai_prompt`, so mixing AI and recorded lines in one episode works. Key: `GEMINI_API_KEY` in Vercel.
 
 **Video storage.** Renders live in the private Supabase bucket (free tier: 1 GB, 50 MB per file) and are copied
 to Google Drive (`Uco Ocu / Episodes`, scope `drive.file`). CapCut has no upload API, so open videos in CapCut from

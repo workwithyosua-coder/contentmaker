@@ -6,7 +6,7 @@ import { DELIVERY_LABEL, DELIVERY_PRESETS, PROVIDER_LABEL, SELECTABLE_PROVIDERS,
 type Result = { ok: boolean; message: string } | null;
 
 /**
- * Voice provider (Gemini TTS, free, by default; ElevenLabs) and delivery preset (Standard / Angry / Urgent) as two
+ * Voice provider (Gemini TTS, free, by default; Own Voice) and delivery preset (Standard / Angry / Urgent) as two
  * native radio groups. Inside a form it submits `provider` and `preset`; with `onSave` it also saves each change.
  * Changing them never re-voices lines that already have audio.
  */

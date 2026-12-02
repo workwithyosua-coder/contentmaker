@@ -8,7 +8,6 @@ import { CAMERA_SHOTS, clampCue, clampWords, parseStat } from "../../video/src/b
 
 /** A takeover stat card's subline, at most (the card wraps it on up to 3 lines and never cuts a word). */
 export const STAT_SUBLINE_MAX = 42;
-import { isPropName } from "../../video/src/props/library";
 import { POSES, type ManualLine } from "./manualScriptParser";
 import { BEATS, EXPRESSIONS } from "./script-parse";
 
@@ -268,40 +267,22 @@ export function assignSeeds<S extends { id: string; topic_source: string | null;
   return open.slice(0, seeds.length).map((s, i) => ({ id: s.id, seed: seeds[i] }));
 }
 
-// ------------------------------------------------------------------ Reusable Prop Bank
-export type BankProp = { name: string; keywords: string[]; category: string | null; vetted: boolean; available: boolean };
-
-/** Keyword tags as typed ("kopi, es kopi; latte") → clean lowercase list (≤ 20 tags, ≤ 40 chars each). */
-export function parseKeywords(text: string): string[] {
-  return [...new Set(text.split(/[,;\n]/).map((k) => k.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 40)).filter(Boolean))].slice(0, 20);
-}
-
-/** Props an unattended script may use: vetted and with a file that exists (repo PNG or upload). */
-export const usableProps = (bank: BankProp[]) => bank.filter((p) => p.vetted && p.available && isPropName(p.name));
-
+// ------------------------------------------------------------------ props: the episode's own, nothing else
 /**
- * The prop a line may show: exactly the tag it asks for when that is one of the episode's own freshly generated props,
- * or a vetted, existing Prop Bank prop named exactly; anything else is "none". There is no keyword matching: an
- * unrelated leftover prop (a calculator on a skincare episode) is never attached.
+ * The prop a line may show: exactly the tag it asks for when that is one of the episode's own freshly generated props
+ * (gemini-nano-banana, made for this episode); anything else is "none". No Prop Bank, no keyword matching: a leftover
+ * prop from another episode (a calculator on a skincare episode) is never attached.
  */
-export function resolveProp(requested: string | null | undefined, fresh: string[], bank: BankProp[]): string {
+export function resolveProp(requested: string | null | undefined, fresh: string[]): string {
   const tag = String(requested ?? "").trim().toLowerCase();
   if (!tag || tag === "none") return "none";
-  if (fresh.includes(tag)) return tag;
-  return usableProps(bank).some((p) => p.name === tag) ? tag : "none";
+  return fresh.includes(tag) ? tag : "none";
 }
 
-/** Props a script names that the bank can't serve (should always be empty for scheduler scripts). */
-export function missingProps(lines: { prop_tag?: string | null }[], bank: BankProp[], fresh: string[] = []): string[] {
-  const ok = new Set([...usableProps(bank).map((p) => p.name), ...fresh]);
+/** Props a script names that aren't the episode's own (always empty for scheduler scripts: resolveProp drops them). */
+export function missingProps(lines: { prop_tag?: string | null }[], fresh: string[] = []): string[] {
+  const ok = new Set(fresh);
   return [...new Set(lines.map((l) => String(l.prop_tag ?? "none").trim()).filter((t) => t && t !== "none" && !ok.has(t)))];
-}
-
-/** The prop list Gemini is given. */
-export function propMenu(bank: BankProp[]): string {
-  const usable = usableProps(bank);
-  if (!usable.length) return "(no props in the bank: use prop_tag none, and layout takeover with a stat for key numbers)";
-  return usable.map((p) => `- ${p.name}${p.keywords.length ? `: ${p.keywords.join(", ")}` : ""}`).join("\n");
 }
 
 // ------------------------------------------------------------------ the unattended script
@@ -384,7 +365,7 @@ const EXPRESSION_FOR: Record<string, (typeof EXPRESSIONS)[number]> = {
  * emphasis beats without a callout get one from their headline, and the hook / takeovers get an SFX.
  * Throws when fewer than `min` usable lines come back.
  */
-export function sanitizeScript(draft: DraftScript, props: { fresh: string[]; bank: BankProp[] }, fallbackTitle: string, min = 4): { title: string; lines: ManualLine[] } {
+export function sanitizeScript(draft: DraftScript, props: { fresh: string[] }, fallbackTitle: string, min = 4): { title: string; lines: ManualLine[] } {
   const lines: ManualLine[] = [];
   for (const d of (draft.lines ?? []).slice(0, 20)) {
     const speaker = d.speaker === "ocu" ? "ocu" : d.speaker === "uco" ? "uco" : null;
@@ -426,7 +407,7 @@ export function sanitizeScript(draft: DraftScript, props: { fresh: string[]; ban
       important_message: message,
       camera_shot: oneOf(CAMERA_SHOTS.filter((c) => c !== "cta-stinger"), d.shot ?? d.camera_shot) ?? (thought ? "two-shot" : speaker === "uco" ? "solo-uco" : "solo-ocu"),
       emotion,
-      prop_tag: resolveProp(d.prop ?? d.prop_tag, props.fresh, props.bank),
+      prop_tag: resolveProp(d.prop ?? d.prop_tag, props.fresh),
       start_s: null,
       end_s: null,
       sfx,

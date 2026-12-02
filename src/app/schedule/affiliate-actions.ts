@@ -5,6 +5,7 @@ import { createProduct, deleteProduct, setProductStatus, setSlotProduct, updateP
 import type { ProductStatus } from "@/lib/affiliate/affiliate";
 import { db } from "@/lib/db";
 import { getOwner } from "@/lib/queries";
+import { affiliateEnabled } from "@/lib/flags";
 
 // The Affiliate Product Bank (Schedule page), a queued slot's product, and queuing a one-off Affiliate Debate from the
 // Create page. Behind the owner password (src/proxy.ts). Plain SQL, no AI.
@@ -68,6 +69,7 @@ export async function setSlotProductAction(slotId: string, productId: string): P
  */
 export async function queueAffiliateDebateAction(_prev: AffiliateResult | null, form: FormData): Promise<AffiliateResult> {
   try {
+    if (!affiliateEnabled()) throw new Error("Affiliate Debate is switched off (ENABLE_AFFILIATE).");
     const owner = await getOwner();
     if (!owner) throw new Error("Sign in again.");
     const sql = db();

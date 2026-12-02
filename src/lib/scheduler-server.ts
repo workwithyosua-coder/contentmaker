@@ -4,7 +4,6 @@ import type { ManualLine } from "./manualScriptParser";
 import type { ProgressUpdate } from "./slotProgress";
 import { CTA_LINE, LEGACY_SHOW_DIRECTION, lineRange, PROP_STYLE, targetFor, showSchema, showDirection, dropProp, betterAttempt, episodePropName, mapPropSlugs, parsePropSpecs, showBibleProblems, showBiblePrompt, withCta, type PropSpec } from "./showBible";
 import manifest from "../../video/src/assets/assetManifest.json";
-import { PNG_PROPS } from "../../video/src/props/library";
 import { db } from "./db";
 import { parseSeeds } from "./gemini-core";
 import { autoFormat, bankTopics, pickPillars, pillarOfSource, topicPrompt, topicProblems, type PillarId } from "./topics";
@@ -12,7 +11,9 @@ import { geminiImage, geminiJson, geminiText } from "./gemini-text";
 import { hookLine } from "./publish/manualCaptions";
 import { saveCaptions } from "./publish/approval";
 import type { PlatformCaptions } from "./publish/captions";
-import { CAPTION_PACK_SCHEMA, captionPackPrompt, mergeCaptionPack, viralPack, type PackInput } from "./publish/viralCaptions";
+import { writeCaptionPack } from "./publish/gemini-captions";
+import { affiliateEnabled } from "./flags";
+import type { VoiceProvider } from "./voice/acting";
 import {
   ctaFor,
   normalizeBrief,
@@ -39,12 +40,10 @@ import {
   missingProps,
   normalizeRule,
   plannedSlots,
-  usableProps,
   fillDeadAir,
   sanitizeScript,
   slotDue,
   statusAfterPublishing,
-  type BankProp,
   type DraftScript,
   type EpisodeFormat,
   type QueueStatus,
@@ -54,8 +53,8 @@ import {
 
 // The autonomous scheduler's server side: schedule rules, the episode queue, the Prop Bank, and each production step
 // the GitHub Actions cron (.github/workflows/autonomous-scheduler.yml) calls through /api/scheduler/*. Scripts and
-// topic seeds come from Gemini (free tier); voices from the episode's provider (Gemini TTS, or Gemini + RVC). Nothing
-// here reaches the Anthropic API.
+// topic seeds come from Gemini (free tier); voices from the episode's provider (Gemini TTS, or Gemini + RVC; Edge TTS
+// as the free fallback).
 
 export type ScheduleRow = ScheduleRule & {
   id: string;
@@ -170,7 +169,8 @@ export async function topUp(
   if (!s.is_active) return 0;
   const plan = plannedSlots(s, now, QUEUE_DAYS + 1);
   // never an auto Affiliate Debate slot while the product bank has no active product: a Comedy Debate instead
-  const active = plan.some((p) => p.format === "affiliate")
+  // (and never while the Affiliate feature flag is off: src/lib/flags.ts)
+  const active = plan.some((p) => p.format === "affiliate") && affiliateEnabled()
     ? await import("./affiliate/server").then((m) => m.listProducts()).then((ps) => ps.filter((p) => p.status === "active").length).catch(() => 0)
     : 0;
   let added = 0;
@@ -485,6 +485,13 @@ export async function scriptSlot(
   // 022 yet) runs the slot as a regular Comedy Debate instead of failing it
   const affiliateLog: string[] = [];
   let product: import("./affiliate/affiliate").AffiliateProduct | null = null;
+  if (format === "affiliate" && !affiliateEnabled()) {
+    // the Affiliate UI is switched off (ENABLE_AFFILIATE / NEXT_PUBLIC_ENABLE_AFFILIATE): an older queued Affiliate slot
+    // runs as a regular Comedy Debate
+    format = "comedy_debate";
+    affiliateLog.push("Affiliate is switched off: ran as a regular Comedy Debate.");
+    await sql`UPDATE episode_queue SET format = 'comedy_debate', updated_at = now() WHERE id = ${id}`;
+  }
   if (format === "affiliate") {
     const { listProducts, slotProductId } = await import("./affiliate/server");
     const { pickProduct, NO_PRODUCT_NOTE } = await import("./affiliate/affiliate");
@@ -510,7 +517,6 @@ export async function scriptSlot(
     seed = picked.topic;
     await sql`UPDATE episode_queue SET topic_seed = ${seed}, topic_source = ${picked.source}, updated_at = now() WHERE id = ${id}`;
   }
-  const bank = await propBank(s.user_id);
   const episodeId = randomUUID();
   // the Showrunner Playbook (active rules, winning hooks, recent review complaints, the target line count)
   const { getPlaybook } = await import("./insights/server");
@@ -555,7 +561,6 @@ export async function scriptSlot(
         label: FORMATS[format].label,
         brief: FORMATS[format].brief,
         seed,
-        bankProps: usableProps(bank).map((b) => b.name).join(", "),
         strict,
         playbook: playbookText,
         targetLines: tunableTarget,
@@ -567,7 +572,7 @@ export async function scriptSlot(
     );
     const props = parsePropSpecs(draft.propSpecs);
     const names = Object.fromEntries(props.map((p) => [p.slug, episodePropName(p.slug, episodeId)]));
-    const clean = sanitizeScript({ ...draft, lines: mapPropSlugs(draft.lines ?? [], names) }, { fresh: Object.values(names), bank }, seed.slice(0, 80), 1);
+    const clean = sanitizeScript({ ...draft, lines: mapPropSlugs(draft.lines ?? [], names) }, { fresh: Object.values(names) }, seed.slice(0, 80), 1);
     const vb = archetype ? normalizeBrief(draft.viral, { archetype, format, topic: seed }) : null;
     let lines = withCta(clean.lines, format);
     // an appended stock outro becomes the brief's send-target CTA when that fits 3.5 s
@@ -630,7 +635,7 @@ export async function scriptSlot(
   if (!best) throw new Error(lastError || "Gemini returned no script.");
   if (best.lines.length < formatMin) throw new Error(`Gemini wrote only ${best.lines.length} lines twice (a scheduled ${FORMATS[format].label} needs at least ${formatMin}). Retry or regenerate the slot.`);
   const script = { title: best.title, lines: best.lines };
-  const missing = missingProps(script.lines, bank, Object.values(best.names));
+  const missing = missingProps(script.lines, Object.values(best.names));
   if (missing.length) throw new Error(`The script names props that don't exist: ${missing.join(", ")}.`); // never happens: sanitizeScript resolves every tag
   const title = script.title;
   // the 4-platform viral caption pack: Gemini writes it, every field is checked against its platform rule, and a
@@ -674,17 +679,6 @@ export async function scriptSlot(
   await sql`UPDATE episode_queue SET episode_id = ${p.id}, handoff = ${sql.json({ props: freshProps } as never)}, updated_at = now() WHERE id = ${id}`;
   await move(id, "scripting", "voicing");
   return { episodeId: p.id, title, reused: false, lines: script.lines.length, qa };
-}
-
-/** The viral caption pack for a scheduled episode, and one run-log line saying where each part came from. */
-async function writeCaptionPack(input: PackInput, lines: { speaker: string; text: string }[]): Promise<{ captions: PlatformCaptions; log: string }> {
-  try {
-    const raw = await geminiJson<Record<string, unknown>>(captionPackPrompt({ ...input, lines }), CAPTION_PACK_SCHEMA, { temperature: 0.7 });
-    const { captions, fixes } = mergeCaptionPack(raw, input);
-    return { captions, log: `Captions: Gemini 4-platform pack${fixes.length ? `; ${fixes.length} field(s) from the rules (${fixes.join("; ")})` : ", every field within its platform rule"}` };
-  } catch (e) {
-    return { captions: viralPack(input), log: `Captions: rule-based 4-platform pack (Gemini failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)})` };
-  }
 }
 
 // ------------------------------------------------------------------ step 2: voices (a few lines per call)
@@ -926,7 +920,7 @@ export async function propFinish(id: string, name: string, ok: boolean, error?: 
 /** Opens a render job for the worker's render.mts (and rvc-stage.mts when the voice is Own Voice). */
 export async function startSlotRender(
   id: string,
-): Promise<{ episodeId: string; jobId: string; voice: "rvc" | "none" }> {
+): Promise<{ episodeId: string; jobId: string; voice: "rvc" | "none"; voiceProvider: VoiceProvider }> {
   const s = await slot(id);
   if (s.status !== "voicing" || !s.episode_id)
     throw new SlotStateError(`The slot is ${s.status}, not voicing.`);
@@ -949,7 +943,9 @@ export async function startSlotRender(
   return {
     episodeId: s.episode_id,
     jobId: job.id,
-    voice: plan.convert.length ? "rvc" : "none",
+    // the workflow reads both: RVC setup and checkpoint downloads run only for gemini_tts_rvc with takes to convert
+    voice: plan.stage,
+    voiceProvider: plan.provider,
   };
 }
 
@@ -1080,66 +1076,4 @@ export async function setProgress(id: string, u: ProgressUpdate): Promise<{ appl
       progress_updated_at = now(), updated_at = now()
     WHERE id = ${id} AND (status IN ('scripting', 'voicing', 'rendering') OR (status = 'queued' AND progress_stage = 'starting'))`;
   return { applied: r.count > 0 };
-}
-
-// ------------------------------------------------------------------ Reusable Prop Bank
-/** Default keywords for the repo's illustrated props: the labels of their parts. */
-function repoKeywords(name: string): string[] {
-  const p = PNG_PROPS.find((x) => x.name === name);
-  return p ? [...new Set(p.parts.map((x) => x.label.toLowerCase()))] : [];
-}
-
-/** Every existing prop (repo PNGs and uploads) with its bank tags; a prop without a bank row is vetted with defaults. */
-export async function propBank(
-  userId: string,
-): Promise<
-  (BankProp & { source: "repo" | "upload"; file: string; saved: boolean })[]
-> {
-  const { listAttachedAssets } = await import("./attached-assets");
-  const files = (
-    await listAttachedAssets().catch(() => ({ props: [] as string[] }))
-  ).props;
-  const uploads = files.map((f) => f.replace(/\.(png|webp)$/, ""));
-  const repo = (manifest.props as string[])
-    .filter((f) => f.endsWith(".png"))
-    .map((f) => f.replace(/\.png$/, ""));
-  const rows = await db()<
-    {
-      name: string;
-      keywords: string[];
-      category: string | null;
-      vetted: boolean;
-    }[]
-  >`
-    SELECT name, keywords, category, vetted FROM prop_bank WHERE user_id = ${userId}`.catch(
-    () => [],
-  );
-  const names = [...new Set([...repo, ...uploads])].sort();
-  return names.map((name) => {
-    const r = rows.find((x) => x.name === name);
-    return {
-      name,
-      keywords: r?.keywords ?? repoKeywords(name),
-      category: r?.category ?? null,
-      vetted: r?.vetted ?? true,
-      available: true,
-      source: uploads.includes(name) ? ("upload" as const) : ("repo" as const),
-      file:
-        files.find((f) => f.replace(/\.(png|webp)$/, "") === name) ??
-        `${name}.png`,
-      saved: Boolean(r),
-    };
-  });
-}
-
-export async function savePropTags(
-  userId: string,
-  name: string,
-  keywords: string[],
-  vetted: boolean,
-  category: string | null,
-) {
-  await db()`
-    INSERT INTO prop_bank (user_id, name, keywords, category, vetted) VALUES (${userId}, ${name}, ${keywords}, ${category}, ${vetted})
-    ON CONFLICT (user_id, name) DO UPDATE SET keywords = EXCLUDED.keywords, category = EXCLUDED.category, vetted = EXCLUDED.vetted, updated_at = now()`;
 }

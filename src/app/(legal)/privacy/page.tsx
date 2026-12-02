@@ -18,7 +18,7 @@ export default function PrivacyPage() {
       </ul>
       <h2>How we use it</h2>
       <ul>
-        <li>To show the owner which content performs well, and to generate content suggestions with AI (Anthropic&apos;s Claude API).</li>
+        <li>To show the owner which content performs well, and to write scripts and captions with AI (Google&apos;s Gemini API).</li>
         <li>To publish content to the owner&apos;s own accounts, only after the owner approves each post.</li>
         <li>We do not sell data, show ads, or share data with third parties beyond the service providers needed to run the app (hosting, database, AI processing).</li>
       </ul>

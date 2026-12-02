@@ -2,11 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { getOwner } from "@/lib/queries";
-import { dispatchSlot, regenerateSlot, retrySlot, savePropTags, saveSchedule, setSeed, setSeeds } from "@/lib/scheduler-server";
-import { isPropName } from "../../../video/src/props/library";
-import { parseKeywords, type ScheduleRule } from "@/lib/scheduler";
+import { dispatchSlot, regenerateSlot, retrySlot, saveSchedule, setSeed, setSeeds } from "@/lib/scheduler-server";
+import type { ScheduleRule } from "@/lib/scheduler";
 
-// The Schedule page: the rule, the queue (seeds, run now, retry) and the Prop Bank tags. Plain code, no AI.
+// The Schedule page: the rule and the queue (seeds, run now, retry). Plain code, no AI.
 
 export type Result = { ok: boolean; message: string } | null;
 const fail = (e: unknown): Result => ({ ok: false, message: e instanceof Error ? (/episode_queue|content_schedules|prop_bank/.test(e.message) && /does not exist/.test(e.message) ? "The scheduler needs database migration 018. Apply it, then try again." : e.message) : String(e) });
@@ -73,19 +72,6 @@ export async function retrySlotAction(id: string): Promise<Result> {
     }
     revalidatePath("/schedule");
     return { ok: true, message: r === "posting" ? "Posting the failed platforms again." : "Back in the queue. Tap Run slot now, or the next scheduled run picks it up." };
-  } catch (e) {
-    return fail(e);
-  }
-}
-
-export async function savePropAction(name: string, keywords: string, vetted: boolean, category: string): Promise<Result> {
-  try {
-    const o = await owner();
-    if (!isPropName(name)) return { ok: false, message: "Unknown prop." };
-    const tags = parseKeywords(keywords);
-    await savePropTags(o.id, name, tags, vetted, category.trim().slice(0, 40) || null);
-    revalidatePath("/schedule");
-    return { ok: true, message: vetted ? `Saved ${tags.length} tag${tags.length === 1 ? "" : "s"}.` : "Saved. Unattended scripts won't use this prop." };
   } catch (e) {
     return fail(e);
   }

@@ -3,23 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
-import { claudeConfigured } from "@/lib/agents/claude";
-import { factCheck, generateIdeas, writeCaptions, writeImportantMessages, writeScript, type ConceptOutline, type Script } from "@/lib/agents/writers-room";
 import { db } from "@/lib/db";
 import { getOwner } from "@/lib/queries";
 import { recordingProgress } from "@/lib/recordings";
-import { styleById, usesImportantMessages } from "../../../video/src/styles/registry";
+import { styleById } from "../../../video/src/styles/registry";
 
 export type StepResult = { ok: boolean; message: string } | null;
-const ALL_PLATFORMS = ["tiktok", "instagram", "youtube", "facebook"];
 
-async function owner() {
-  const o = await account();
-  if (!claudeConfigured()) throw new Error("ANTHROPIC_API_KEY is not set in Vercel.");
-  return o;
-}
-
-/** The signed-in owner, for steps that don't call Claude (publishing, rendering, Drive, line edits). */
+/** The signed-in owner. */
 async function account() {
   const o = await getOwner();
   if (!o) throw new Error("No user found.");
@@ -34,8 +25,8 @@ async function setStatus(projectId: string, status: string, error: string | null
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /**
- * Long agent steps (30–120 s) run in the background with `after()`: the action returns right away, the page shows
- * progress and refreshes itself. Closing the app or locking the phone doesn't interrupt the work.
+ * Long steps run in the background with `after()`: the action returns right away, the page shows progress and
+ * refreshes itself. Closing the app or locking the phone doesn't interrupt the work.
  * On failure the episode goes back to `fallbackStatus` with the error saved for the page to show.
  */
 function inBackground(projectId: string, fallbackStatus: string, work: () => Promise<void>) {
@@ -49,152 +40,20 @@ function inBackground(projectId: string, fallbackStatus: string, work: () => Pro
   });
 }
 
-/** New episode: save the direction, then the Strategist pitches 5 ideas (in the background). */
-export async function createEpisodeAction(_prev: StepResult, form: FormData): Promise<StepResult> {
-  const direction = String(form.get("direction") ?? "").trim();
-  if (direction.length < 3) return { ok: false, message: "Write a topic or direction first." };
-  let projectId: string;
-  try {
-    const o = await owner();
-    const sql = db();
-    const [brand] = await sql<{ id: string }[]>`SELECT id FROM brand_kits WHERE user_id = ${o.id} ORDER BY is_default DESC LIMIT 1`;
-    const [d] = await sql<{ id: string }[]>`
-      INSERT INTO content_directions (user_id, brand_kit_id, title, prompt, platforms, formats)
-      VALUES (${o.id}, ${brand?.id ?? null}, ${direction.slice(0, 80)}, ${direction}, ${ALL_PLATFORMS}::platform_t[], '{short_video}')
-      RETURNING id`;
-    const [p] = await sql<{ id: string }[]>`
-      INSERT INTO content_projects (user_id, direction_id, title, format, target_platforms, status)
-      VALUES (${o.id}, ${d.id}, ${direction.slice(0, 80)}, 'short_video', ${ALL_PLATFORMS}::platform_t[], 'ideating')
-      RETURNING id`;
-    projectId = p.id;
-    const userId = o.id;
-    // the voice provider / delivery picked on the Create page (defaults: Gemini TTS, Standard)
-    const { setEpisodeVoice } = await import("@/lib/voice/settings");
-    const { asPreset, asProvider } = await import("@/lib/voice/acting");
-    await setEpisodeVoice(o.id, p.id, { provider: asProvider(form.get("provider")), preset: asPreset(form.get("preset")) }).catch(() => {});
-    inBackground(projectId, "draft", async () => {
-      await generateIdeas({ userId, projectId, direction });
-      await setStatus(projectId, "awaiting_concept");
-    });
-  } catch (err) {
-    return { ok: false, message: message(err) };
-  }
-  revalidatePath("/create");
-  redirect(`/create/${projectId}`);
-}
-
-/** Retry ideas after a failure, or ask for different ones. */
-export async function moreIdeasAction(projectId: string): Promise<StepResult> {
-  try {
-    const o = await owner();
-    const [d] = await db()<{ prompt: string }[]>`
-      SELECT d.prompt FROM content_projects p JOIN content_directions d ON d.id = p.direction_id WHERE p.id = ${projectId}`;
-    const [{ n }] = await db()<{ n: number }[]>`SELECT count(*)::int AS n FROM concepts WHERE project_id = ${projectId}`;
-    await setStatus(projectId, "ideating");
-    inBackground(projectId, n ? "awaiting_concept" : "draft", async () => {
-      await generateIdeas({
-        userId: o.id,
-        projectId,
-        direction: n ? `${d?.prompt ?? ""}\n(Give completely different ideas from before.)` : (d?.prompt ?? ""),
-      });
-      await setStatus(projectId, "awaiting_concept");
-    });
-    revalidatePath(`/create/${projectId}`);
-    return { ok: true, message: "Brainstorming…" };
-  } catch (err) {
-    return { ok: false, message: message(err) };
-  }
-}
-
-async function loadConcept(projectId: string) {
-  const [c] = await db()<{ id: string; title: string; outline: ConceptOutline }[]>`
-    SELECT id, title, outline FROM concepts WHERE project_id = ${projectId} AND is_selected LIMIT 1`;
-  if (!c) throw new Error("Pick an idea first.");
-  return c;
-}
-
-async function saveScript(projectId: string, conceptId: string, script: Script, factSheet: string, feedback: string | null) {
-  const sql = db();
-  const [{ v }] = await sql<{ v: number }[]>`SELECT COALESCE(max(version), 0) + 1 AS v FROM scripts WHERE project_id = ${projectId}`;
-  await sql`
-    INSERT INTO scripts (project_id, concept_id, version, title, target_duration_s, lines, fact_sheet, sources, feedback)
-    VALUES (${projectId}, ${conceptId}, ${v}, ${script.title}, ${script.target_duration_s}, ${sql.json(script.lines)},
-            ${factSheet}, ${sql.json(script.sources)}, ${feedback})`;
-  await sql`UPDATE content_projects SET title = ${script.title} WHERE id = ${projectId}`;
-}
-
-/** Pick an idea → fact check (web search) → first script draft, in the background. */
-export async function pickIdeaAction(projectId: string, conceptId: string): Promise<StepResult> {
-  try {
-    const o = await owner();
-    const sql = db();
-    await sql`UPDATE concepts SET is_selected = (id = ${conceptId}) WHERE project_id = ${projectId}`;
-    await sql`UPDATE content_projects SET selected_concept_id = ${conceptId} WHERE id = ${projectId}`;
-    await setStatus(projectId, "scripting");
-    inBackground(projectId, "awaiting_concept", async () => {
-      const c = await loadConcept(projectId);
-      const facts = await factCheck({ userId: o.id, projectId, title: c.title, outline: c.outline });
-      const script = await writeScript({ userId: o.id, projectId, title: c.title, outline: c.outline, factSheet: facts });
-      await saveScript(projectId, c.id, script, facts, null);
-      await setStatus(projectId, "awaiting_script_approval");
-    });
-    revalidatePath(`/create/${projectId}`);
-    return { ok: true, message: "Writing started." };
-  } catch (err) {
-    return { ok: false, message: message(err) };
-  }
-}
-
-/** Choose a different idea after a failed or unwanted pick (only before any script exists). */
-export async function unpickIdeaAction(projectId: string): Promise<StepResult> {
-  await db()`UPDATE concepts SET is_selected = false WHERE project_id = ${projectId}`;
-  await db()`UPDATE content_projects SET selected_concept_id = NULL WHERE id = ${projectId}`;
-  await setStatus(projectId, "awaiting_concept");
-  revalidatePath(`/create/${projectId}`);
-  return { ok: true, message: "Pick another idea." };
-}
-
-/** Revise the script with the owner's notes (keeps the same fact sheet), in the background. */
-export async function reviseScriptAction(projectId: string, _prev: StepResult, form: FormData): Promise<StepResult> {
-  const feedback = String(form.get("feedback") ?? "").trim();
-  if (!feedback) return { ok: false, message: "Write what you'd like changed." };
-  // A full script pasted here would be read as a note; send it to the import tab instead.
-  if ((feedback.match(/^\s*(?:[#\d]+[.)]?\s*)?(?:\*\*)?\s*(UCO|OCU)\b/gim) ?? []).length >= 3) {
-    return { ok: false, message: "This looks like a full script. Use the Paste / Import script tab so your lines are kept as written." };
-  }
-  try {
-    const o = await owner();
-    await setStatus(projectId, "scripting");
-    inBackground(projectId, "awaiting_script_approval", async () => {
-      const c = await loadConcept(projectId);
-      const [prev] = await db()<(Script & { fact_sheet: string })[]>`
-        SELECT title, target_duration_s, lines, sources, fact_sheet FROM scripts WHERE project_id = ${projectId}
-        ORDER BY version DESC LIMIT 1`;
-      const script = await writeScript({
-        userId: o.id, projectId, title: c.title, outline: c.outline, factSheet: prev?.fact_sheet ?? "", feedback, previous: prev,
-      });
-      await saveScript(projectId, c.id, script, prev?.fact_sheet ?? "", feedback);
-      await setStatus(projectId, "awaiting_script_approval");
-    });
-    revalidatePath(`/create/${projectId}`);
-    return { ok: true, message: "Rewriting started." };
-  } catch (err) {
-    return { ok: false, message: message(err) };
-  }
-}
-
-/** Approve the latest script → the Copywriter writes captions for all 4 platforms (about 20 s, in the background). */
+/**
+ * Approve the latest script → Gemini (gemini-3.8-flash) writes the 4-platform caption pack, in the background. A field
+ * Gemini gets wrong, or the whole pack when Gemini is down, comes from the rule-based pack (never no captions).
+ */
 export async function approveScriptAction(projectId: string): Promise<StepResult> {
   try {
-    const o = await owner();
+    await account();
     await setStatus(projectId, "captioning");
     inBackground(projectId, "awaiting_script_approval", async () => {
       const sql = db();
-      const [s] = await sql<(Script & { id: string })[]>`
-        SELECT id, title, target_duration_s, lines, sources FROM scripts WHERE project_id = ${projectId}
-        ORDER BY version DESC LIMIT 1`;
+      const [s] = await sql<{ id: string }[]>`SELECT id FROM scripts WHERE project_id = ${projectId} ORDER BY version DESC LIMIT 1`;
       if (!s) throw new Error("No script yet.");
-      await writeCaptions({ userId: o.id, projectId, script: s });
+      const { writeEpisodeCaptions } = await import("@/lib/publish/gemini-captions");
+      await writeEpisodeCaptions(projectId);
       await sql`UPDATE scripts SET approved_at = now() WHERE id = ${s.id}`;
       // Lines may already be recorded before approval; skip straight to "recorded" if all are done.
       const prog = await recordingProgress(projectId);
@@ -226,27 +85,6 @@ export async function saveVideoToDriveAction(projectId: string, videoId: string)
     return done ? { ok: true, message: "Saved to Google Drive." } : { ok: false, message: "Connect Google Drive on the Accounts page first." };
   } catch (err) {
     revalidatePath(`/create/${projectId}`);
-    return { ok: false, message: message(err) };
-  }
-}
-
-/** Paste / import a pre-written script as the next version ("exact" keeps the Indonesian lines word for word). */
-export async function importScriptAction(projectId: string, _prev: StepResult, form: FormData): Promise<StepResult> {
-  try {
-    const o = await owner();
-    const { importScript } = await import("@/lib/script-import");
-    const r = await importScript({
-      ownerId: o.id,
-      projectId,
-      mode: form.get("mode") === "adapt" ? "adapt" : "exact",
-      paste: String(form.get("script") ?? ""),
-      notes: String(form.get("notes") ?? ""),
-    });
-    revalidatePath(`/create/${projectId}`);
-    revalidatePath(`/create/${projectId}/record`);
-    revalidatePath("/create");
-    return { ok: true, message: `Saved as script v${r.version}: ${r.lines} lines.` };
-  } catch (err) {
     return { ok: false, message: message(err) };
   }
 }
@@ -291,16 +129,14 @@ export async function renderVideoAction(projectId: string): Promise<StepResult> 
   }
 }
 
-/** Writes (or rewrites) the platform-specific captions for an already-approved script. */
+/** Writes (or rewrites) the platform captions for an already-approved script with Gemini (a few seconds). */
 export async function writePlatformCaptionsAction(projectId: string): Promise<StepResult> {
   try {
-    const o = await owner();
-    const [s] = await db()<(Script & { id: string })[]>`
-      SELECT id, title, target_duration_s, lines, sources FROM scripts WHERE project_id = ${projectId} ORDER BY version DESC LIMIT 1`;
-    if (!s) return { ok: false, message: "No script yet." };
-    await writeCaptions({ userId: o.id, projectId, script: s });
+    await account();
+    const { writeEpisodeCaptions } = await import("@/lib/publish/gemini-captions");
+    const log = await writeEpisodeCaptions(projectId);
     revalidatePath(`/create/${projectId}`);
-    return { ok: true, message: "Platform captions written." };
+    return { ok: true, message: log.startsWith("Captions: Gemini") ? "Platform captions written with Gemini." : "Gemini is unavailable right now: the rule-based captions are filled in instead." };
   } catch (err) {
     return { ok: false, message: message(err) };
   }
@@ -351,31 +187,14 @@ export async function finishVideoUploadAction(projectId: string, path: string, d
   }
 }
 
-/** Video style for an episode: an id from the style registry (unknown ids fall back to Classic). Used by the preview,
- * shot prompts, Render video and the renderer. */
+/** Video style for an episode: Koran Kinetik, or its Diagram Taktis dark theme (styles/registry.ts; anything else is
+ * read as Koran Kinetik). Used by the preview, shot prompts, Render video and the renderer. */
 export async function setVideoStyleAction(projectId: string, style: string): Promise<StepResult> {
   try {
     const o = await account();
     const v = styleById(style);
     await db()`UPDATE content_projects SET video_style = ${v.id} WHERE id = ${projectId} AND user_id = ${o.id}`;
     revalidatePath(`/create/${projectId}`);
-    // Cue-based styles show each line's important_message. Older scripts don't have them yet: write them now in the
-    // background (the video falls back to each line's own first 5 words until they arrive).
-    if (usesImportantMessages(v.id) && claudeConfigured()) {
-      const [s] = await db()<{ id: string; missing: boolean }[]>`
-        SELECT id, EXISTS (SELECT 1 FROM jsonb_array_elements(lines) l
-                           WHERE NOT (l ? 'important_message') OR l->'important_message' = 'null'::jsonb OR NOT (l ? 'camera_shot')) AS missing
-        FROM scripts WHERE project_id = ${projectId} ORDER BY version DESC LIMIT 1`;
-      // custom (no-AI) scripts never call the writers' room: their cues come from the script itself or the rules
-      const [c] = await db()<{ custom: boolean }[]>`SELECT custom FROM scripts WHERE id = ${s?.id ?? null}`;
-      if (s?.missing && !c?.custom) {
-        after(async () => {
-          await writeImportantMessages({ userId: o.id, projectId, scriptId: s.id }).catch((err) => console.error("[cues] failed:", err));
-          revalidatePath(`/create/${projectId}`);
-        });
-        return { ok: true, message: `${v.label} style selected. Writing the on-screen headlines for this script (about 20 s).` };
-      }
-    }
     return { ok: true, message: `${v.label} style selected.` };
   } catch (err) {
     return { ok: false, message: message(err) };

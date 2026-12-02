@@ -19,8 +19,8 @@ import { CAMERA_SHOTS, OVERLAYS, wantedPropImage } from "../../../video/src/beat
 import { styleById } from "../../../video/src/styles/registry";
 import type { StepResult } from "./actions";
 
-// Manual / Exact Import (zero AI): every action here is plain code and SQL. Nothing imports the writers' room, the
-// Claude client or any AI SDK, so parsing, saving, asset uploads and rendering a manual episode never call an LLM.
+// Manual / Exact Import (zero AI): every action here is plain code and SQL. Nothing imports an AI SDK, so parsing,
+// saving, asset uploads and rendering a manual episode never call an LLM.
 
 const ALL_PLATFORMS = ["tiktok", "instagram", "youtube", "facebook"];
 const CUE_STYLES = new Set(["editorial-paper-cutout", "tactical-vector-hud"]);
@@ -174,7 +174,7 @@ export async function replaceCustomScriptAction(projectId: string, _prev: StepRe
       VALUES (${projectId}, ${v}, ${parsed.title}, ${lengthOf(parsed.lines)}, ${sql.json(parsed.lines as never)}, '[]',
               ${"Pasted again (Manual / Exact Import, no AI)."}, ${dir || null}, true, now())
       RETURNING id`;
-    // unchanged dialogue keeps its recorded / AI take: no re-recording, no new ElevenLabs request
+    // unchanged dialogue keeps its recorded / AI take: no re-recording, no new voice request
     const kept = cur ? await reuseTakes(projectId, cur.id, cur.lines ?? [], made.id, parsed.lines) : 0;
     // captions the user already has (edited or AI-written) stay; an episode without any gets editable defaults
     const [{ has }] = await sql<{ has: boolean }[]>`SELECT platform_captions IS NOT NULL AS has FROM content_projects WHERE id = ${projectId}`;

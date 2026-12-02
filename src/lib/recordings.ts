@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "./db";
-import type { Script } from "./agents/writers-room";
+import type { Script } from "./script-types";
 import { signedUrls } from "./storage";
 
 export type BoothLine = Script["lines"][number] & { index: number };

@@ -5,7 +5,8 @@
 //   Stage A, in the app's booth: Gemini TTS makes the acted base take of each line once (marked "[gemini_tts_rvc:base]")
 //   Stage B, in the worker:       RVC converts every selected Gemini take that isn't converted yet into the user's
 //                                  voice and stores it as the line's new selected take (marked "[rvc]"); converted
-//                                  takes are never converted again, recorded / uploaded / ElevenLabs takes never at all
+//                                  takes are never converted again, recorded / uploaded / legacy cloned-voice takes never at all
+import { asProvider } from "./voice/acting";
 
 export const JOB_STATUSES = ["queued", "converting_voice", "rendering", "done", "failed"] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
@@ -43,6 +44,15 @@ export const STATUS_LABEL: Record<JobStatus, string> = {
 };
 
 export type VoiceStage = "none" | "rvc";
+
+/**
+ * The worker's voice stage, from the episode's voice_provider: only Own Voice (gemini_tts_rvc) with at least one take
+ * left to convert gets "rvc". Gemini TTS (the default, and every legacy provider coerced to it) is always "none", so
+ * the workflows skip the RVC Python setup, the cached virtualenv and the HuBERT / RMVPE checkpoint downloads.
+ */
+export function voiceStage(provider: string | null | undefined, toConvert: number): VoiceStage {
+  return asProvider(provider) === "gemini_tts_rvc" && toConvert > 0 ? "rvc" : "none";
+}
 
 /** The workflow_dispatch body for one render (GitHub accepts only string inputs). */
 export function dispatchPayload(p: { projectId: string; jobId: string; voice: VoiceStage; ref?: string }) {

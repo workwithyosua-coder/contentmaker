@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "./db";
-import { WORKER_WORKFLOW, canTransition, dispatchPayload, isActiveJob, missingModelMessage, normalizeStatus, rvcPlan } from "./renderWorker";
+import { WORKER_WORKFLOW, canTransition, dispatchPayload, isActiveJob, missingModelMessage, normalizeStatus, rvcPlan, voiceStage, type VoiceStage } from "./renderWorker";
 import { asProvider } from "./voice/acting";
 
 // "Render video": the app asks GitHub Actions to run .github/workflows/render-worker.yml, which (for the Own Voice
@@ -48,7 +48,7 @@ export async function startRender(projectId: string) {
   const res = await fetch(`https://api.github.com/repos/${REPO()}/actions/workflows/${WORKER_WORKFLOW}/dispatches`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
-    body: JSON.stringify(dispatchPayload({ projectId, jobId: job.id, voice: voice.convert.length ? "rvc" : "none" })),
+    body: JSON.stringify(dispatchPayload({ projectId, jobId: job.id, voice: voice.stage })),
   });
   if (!res.ok) {
     const msg = `GitHub refused to start the render (${res.status}): ${(await res.text()).slice(0, 200)}`;
@@ -90,13 +90,15 @@ export async function updateRenderJob(
 export async function ownVoicePlan(projectId: string) {
   const sql = db();
   const [p] = await sql<{ provider: string | null }[]>`SELECT to_jsonb(c) ->> 'voice_provider' AS provider FROM content_projects c WHERE id = ${projectId}`;
-  const none = { convert: [] as ReturnType<typeof rvcPlan>["convert"], missing: [] as ("uco" | "ocu")[], scriptId: null as string | null };
-  if (asProvider(p?.provider) !== "gemini_tts_rvc") return none;
+  const provider = asProvider(p?.provider);
+  const none = { provider, stage: "none" as VoiceStage, convert: [] as ReturnType<typeof rvcPlan>["convert"], missing: [] as ("uco" | "ocu")[], scriptId: null as string | null };
+  if (provider !== "gemini_tts_rvc") return none;
   const [script] = await sql<{ id: string; lines: { speaker: string }[] }[]>`
     SELECT id, lines FROM scripts WHERE project_id = ${projectId} ORDER BY version DESC LIMIT 1`;
   if (!script) return none;
   const takes = await sql<{ id: string; line_index: number; source: string; ai_prompt: string | null }[]>`
     SELECT id, line_index, source, ai_prompt FROM recordings WHERE script_id = ${script.id} AND is_selected`;
   const { rvcModelStatus } = await import("./studio-assets");
-  return { ...rvcPlan(script.lines, takes, await rvcModelStatus()), scriptId: script.id };
+  const plan = rvcPlan(script.lines, takes, await rvcModelStatus());
+  return { ...plan, provider, stage: voiceStage(provider, plan.convert.length), scriptId: script.id };
 }

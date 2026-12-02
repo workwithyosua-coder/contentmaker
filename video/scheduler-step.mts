@@ -1,9 +1,10 @@
 // The autonomous scheduler's steps in GitHub Actions (.github/workflows/autonomous-scheduler.yml). Talks to the app only
-// through /api/scheduler/* with RENDER_TOKEN, like the render worker; no database, storage or Anthropic keys.
+// through /api/scheduler/* with RENDER_TOKEN, like the render worker; no database, storage or AI keys.
 //
 //   npx tsx scheduler-step.mts plan [slotId]       → claims the slots to produce now; writes slots=[...] to $GITHUB_OUTPUT
 //   npx tsx scheduler-step.mts prepare <slotId>    → script (Gemini) → voices (Gemini TTS) → render job;
-//                                                     writes episode_id, job_id, voice (rvc | none) to $GITHUB_OUTPUT
+//                                                     writes episode_id, job_id, voice (rvc | none) and voice_provider
+//                                                     (gemini_tts | gemini_tts_rvc) to $GITHUB_OUTPUT
 //   npx tsx scheduler-step.mts finish <slotId>     → after render.mts: queues the posts, TikTok hand-off
 //   npx tsx scheduler-step.mts fail <slotId> [msg] → marks the slot failed
 // Env: RENDER_TOKEN, APP_URL (default production), RUN_URL (the Actions run, shown on the Schedule page)
@@ -113,10 +114,14 @@ try {
       }
       if (round === 9) throw new Error("Voicing didn't finish after 10 rounds.");
     }
-    const r = await post<{ episodeId: string; jobId: string; voice: "rvc" | "none" }>(`slots/${slotId}/render`);
+    const r = await post<{ episodeId: string; jobId: string; voice: "rvc" | "none"; voiceProvider?: string }>(`slots/${slotId}/render`);
     output("episode_id", r.episodeId);
     output("job_id", r.jobId);
     output("voice", r.voice);
+    // an app deploy older than this step reports only `voice`, which is "rvc" for Own Voice alone
+    const provider = r.voiceProvider ?? (r.voice === "rvc" ? "gemini_tts_rvc" : "gemini_tts");
+    output("voice_provider", provider);
+    log(`voice: ${provider}${r.voice === "rvc" ? " (RVC conversion next)" : " (no RVC setup, no checkpoint download)"}`);
   } else if (cmd === "finish") {
     const r = await post<{ status: string; handoff: { queued: string[]; postAt: string; notConnected: string[]; tiktokCaption: string | null } }>(`slots/${slotId}/finish`);
     log(`slot ${r.status}: posting to ${r.handoff.queued.join(", ") || "nothing"} at ${r.handoff.postAt}`);

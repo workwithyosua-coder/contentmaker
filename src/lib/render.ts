@@ -1,7 +1,7 @@
 import "server-only";
 import { safeEqual } from "./auth";
 import { db } from "./db";
-import type { Script } from "./agents/writers-room";
+import type { Script } from "./script-types";
 
 // The video renderer (video/render.mts, run on a laptop, this server or a GitHub Actions job) talks to the app
 // through /api/render/* with `Authorization: Bearer <RENDER_TOKEN>`. It never needs database or storage keys.

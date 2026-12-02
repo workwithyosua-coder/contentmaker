@@ -8,8 +8,6 @@ import { RecordingBooth } from "@/components/recording-booth";
 import { AiVoicesCard } from "@/components/ai-voices-card";
 import { BoothBusyProvider } from "@/components/booth-busy";
 import { voicedLineIndexes } from "@/lib/voice/redo-all";
-import { elevenLabsConfigured } from "@/lib/voice/elevenlabs";
-import { getVoiceProfiles } from "@/lib/voice/profiles";
 import { routeVoice } from "@/lib/voice/acting";
 import { geminiConfigured } from "@/lib/voice/gemini";
 import { getEpisodeVoice } from "@/lib/voice/settings";
@@ -55,11 +53,10 @@ async function Booth({
   }
   if (!data) notFound();
   const { project, script, lines, recorded } = data;
-  const voices = elevenLabsConfigured() ? await getVoiceProfiles(owner.id).catch(() => ({})) : null;
   const voice = await getEpisodeVoice(project.id).catch(() => ({ provider: "gemini_tts" as const, preset: "standard" as const }));
   const rvcModels = voice.provider === "gemini_tts_rvc" ? await rvcModelStatus().catch(() => ({ uco: false, ocu: false })) : undefined;
   const speakers = [...new Set(lines.map((l) => l.speaker))].filter((w): w is "uco" | "ocu" => w === "uco" || w === "ocu");
-  const route = routeVoice(voice.provider, { geminiKey: geminiConfigured(), elevenLabsKey: elevenLabsConfigured(), elevenLabsVoices: Boolean(voices && "uco" in voices && "ocu" in voices), rvcModels }, speakers);
+  const route = routeVoice(voice.provider, { geminiKey: geminiConfigured(), rvcModels }, speakers);
   const missing = lines.filter((l) => !recorded[l.index]).length;
 
   return (
@@ -97,12 +94,6 @@ async function Booth({
                 missing={missing}
                 voiced={voicedLineIndexes(lines, recorded)}
               />
-              {voice.provider === "elevenlabs" && voices && Object.keys(voices).length < 2 && (
-                <p className="text-sm text-muted">
-                  ElevenLabs needs {"uco" in voices ? "Ocu's" : "ocu" in voices ? "Uco's" : "Uco's and Ocu's"} cloned voice: set it up on the{" "}
-                  <Link href="/create" className="text-link underline">Create</Link> page.
-                </p>
-              )}
             </div>
           </Card>
           <Card title="Full voice-over">
