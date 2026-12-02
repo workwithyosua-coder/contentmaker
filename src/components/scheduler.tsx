@@ -373,6 +373,8 @@ export type SlotView = {
    */
   handoff: {
     tiktokCaption?: string | null;
+    /** the comment to pin under the TikTok post (max 150 characters) */
+    pinnedComment?: string | null;
     queued?: string[];
     postAt?: string;
     notConnected?: string[];
@@ -556,6 +558,7 @@ function SlotRow({
   const [editing, setEditing] = useState(false);
   const [topic, setTopic] = useState(s.topic ?? "");
   const [copied, setCopied] = useState(false);
+  const [pinCopied, setPinCopied] = useState(false);
   // a finished slot shows its 100 % bar for a short while, then settles into Ready to post / Published
   const now = useNow(10_000);
   const run = (fn: () => Promise<Result>) =>
@@ -667,6 +670,12 @@ function SlotRow({
                 <p className="whitespace-pre-wrap break-words text-xs text-muted">
                   {s.handoff.tiktokCaption}
                 </p>
+                {s.handoff.pinnedComment && (
+                  <div className="min-w-0 space-y-1" data-pinned-comment>
+                    <p className="text-xs font-semibold">Pinned comment</p>
+                    <p className="whitespace-pre-wrap break-words rounded-control bg-surface-2 p-2 text-xs">{s.handoff.pinnedComment}</p>
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -682,6 +691,23 @@ function SlotRow({
                   >
                     {copied ? "Copied" : "Copy caption"}
                   </button>
+                  {s.handoff.pinnedComment && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      data-copy-pinned
+                      onClick={() =>
+                        navigator.clipboard
+                          ?.writeText(s.handoff!.pinnedComment!)
+                          .then(
+                            () => setPinCopied(true),
+                            () => setPinCopied(false),
+                          )
+                      }
+                    >
+                      {pinCopied ? "Copied" : "Copy pinned comment"}
+                    </button>
+                  )}
                   {s.videoUrl && (
                     <a className="btn btn-secondary" href={s.videoUrl} download>
                       Download video

@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { recordingProgress } from "../recordings";
-import type { PlatformCaptions } from "./captions";
+import { youtubeTitle, type PlatformCaptions } from "./captions";
 import { hookLine, manualCaptions, statusAfterApproval } from "./manualCaptions";
 
 // Script approval and caption storage without AI. Nothing here (or below it) imports the writers' room or the
@@ -21,7 +21,7 @@ export async function saveCaptions(projectId: string, captions: PlatformCaptions
       title: null,
     },
     { platform: "facebook", caption: captions.facebook.description, hashtags: [], title: captions.facebook.title },
-    { platform: "youtube", caption: captions.youtube.description, hashtags: captions.youtube.tags, title: `${captions.youtube.title} #Shorts` },
+    { platform: "youtube", caption: captions.youtube.description, hashtags: captions.youtube.tags, title: youtubeTitle(captions.youtube) },
   ];
   for (const r of rows) {
     await sql`

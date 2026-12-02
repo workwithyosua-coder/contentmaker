@@ -62,6 +62,7 @@ import { getEpisodeVoice } from "@/lib/voice/settings";
 import { isActiveJob, missingModelMessage } from "@/lib/renderWorker";
 import { rvcModelStatus } from "@/lib/studio-assets";
 import { STUDIO_ASSETS_HREF } from "@/lib/voice/acting";
+import { CopyPinnedComment } from "@/components/affiliate/handoff-card";
 
 export const maxDuration = 300;
 
@@ -546,6 +547,13 @@ async function Episode({
             tiktok={tiktokLive}
             videoSeconds={video?.duration_ms ? video.duration_ms / 1000 : null}
           />
+          {pubProject?.platform_captions?.tiktok?.pinned_comment && (
+            <div className="mt-4 space-y-2" data-tiktok-pinned>
+              <h3 className="text-sm font-semibold">TikTok pinned comment</h3>
+              <pre className="whitespace-pre-wrap break-words rounded-control border border-border bg-surface-2 p-3 text-sm">{pubProject.platform_captions.tiktok.pinned_comment}</pre>
+              <CopyPinnedComment text={pubProject.platform_captions.tiktok.pinned_comment} />
+            </div>
+          )}
         </Card>
       )}
 
@@ -711,7 +719,6 @@ async function ReviewCard({ projectId }: { projectId: string }) {
 async function AffiliateHandOff({ projectId }: { projectId: string }) {
   const { episodeAffiliate } = await import("@/lib/affiliate/server");
   const { formatRp, cleanUrl } = await import("@/lib/affiliate/affiliate");
-  const { CopyPinnedComment } = await import("@/components/affiliate/handoff-card");
   let a;
   try {
     a = await episodeAffiliate(projectId);

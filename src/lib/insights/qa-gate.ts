@@ -96,7 +96,7 @@ export function retentionProblems(lines: QaLine[], o: { format: EpisodeFormat; r
     const preach = close.map((l) => PREACHY.exec(l.text)).find(Boolean);
     if (preach) out.push(`the ending lectures ("${preach[0]}"): end on a sharp ironic payoff`);
     const last = lines.at(-1);
-    if (last && !SHARE_CTA.test(last.text)) out.push('the CTA has no share trigger ("Kirim ke temen lo yang ..., terus follow Uco dan Ocu!")');
+    if (last && !SHARE_CTA.test(last.text)) out.push('the CTA has no share trigger ("Kirim ke <send target>!")');
   }
   (o.rawCallouts ?? lines.map((l) => (l.thought_bubble ? null : l.kinetic_text))).forEach((c, i) => {
     const n = words(c);

@@ -12,12 +12,15 @@ test("default captions are deterministic, built from the title and the opening l
   const input = { title: "Mie Pedas Level 10", hook: "Mie pedas level 10 itu kemenangan, bukan siksaan!" };
   const a = manualCaptions(input);
   assert.deepEqual(manualCaptions(input), a, "same input, same captions");
+  // the rule-based viral pack (zero-AI mode): a short YouTube title, #Shorts in the description, the Instagram DM line
   assert.equal(a.youtube.title, "Mie Pedas Level 10");
-  assert.equal(youtubeTitle(a.youtube), "Mie Pedas Level 10 #Shorts");
-  assert.match(a.tiktok.caption, /^Mie Pedas Level 10: Mie pedas level 10 itu kemenangan/);
+  assert.equal(youtubeTitle(a.youtube), "Mie Pedas Level 10");
+  assert.match(defaultText("youtube", a).text, /#Shorts #MiePedasLevel10/);
+  assert.match(a.tiktok.caption, /^Mie Pedas Level 10: Mie pedas level 10 itu kemenangan, bukan siksaan! Lo tim Uco atau tim Ocu\?$/, "the title leads; keywords it already carries aren't repeated");
   assert.ok(a.tiktok.hashtags.includes("MiePedasLevel10"));
-  assert.equal(a.instagram.hook, "Mie Pedas Level 10");
-  assert.match(a.facebook.description, /kemenangan/);
+  assert.ok(a.tiktok.pinned_comment && a.tiktok.pinned_comment.length <= 150);
+  assert.equal(a.instagram.hook, "Kirim ke temen yang lagi bahas mie pedas level 10.");
+  assert.match(a.facebook.description, /^Tim Uco atau Tim Ocu\?\n\n.*kemenangan/);
   for (const p of PUBLISH_PLATFORMS) {
     const d = defaultText(p, a);
     assert.ok(d.text.trim().length > 0, `${p} caption`);
@@ -26,16 +29,18 @@ test("default captions are deterministic, built from the title and the opening l
   }
 });
 
-test("a very long title still gives a YouTube Shorts title within 100 characters, cut at a word", () => {
+test("a very long title still gives a YouTube Shorts title within 60 characters, cut at a word", () => {
   const long = "Kenapa orang Indonesia rela antre dua jam demi mie pedas level sepuluh padahal besoknya sakit perut seharian penuh";
   const c = manualCaptions({ title: long, hook: null });
   const yt = youtubeTitle(c.youtube);
-  assert.ok(yt.length <= 100, `${yt.length}`);
-  assert.ok(yt.endsWith("… #Shorts"));
+  assert.ok(yt.length <= 60, `${yt.length}`);
+  assert.ok(yt.endsWith("…") && !/#shorts/i.test(yt));
   assert.ok(!/\s…/.test(yt), "no space before the ellipsis");
   assert.equal(clipWords("satu dua tiga", 50), "satu dua tiga");
+  // an older stored caption with a 90-character title is cut to 60 too, and #Shorts moves to the description
+  assert.ok(youtubeTitle({ title: long.slice(0, 90), description: "d", tags: [] }).length <= 60);
+  assert.equal(defaultText("youtube", { ...c, youtube: { title: "x", description: "d", tags: [] } }).text, "d\n\n#Shorts");
   // no hook: captions use the title alone, no empty paragraphs
-  assert.equal(c.instagram.context, "");
   assert.ok(!defaultText("instagram", c).text.includes("\n\n\n\n"));
 });
 

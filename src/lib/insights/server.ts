@@ -2,8 +2,11 @@ import "server-only";
 import { db } from "../db";
 import { geminiJson } from "../gemini-text";
 import { applyNudges, adjustmentText, asIssueTags, asRating, clampTunables, DEFAULT_TUNABLES, TUNABLE_KEYS, type Tunables } from "./tunables";
-import { asCategory, canActivate, cleanRule, SHOW_BIBLE_GUARDRAIL, showBibleViolation, LESSON_CAP, LESSON_CATEGORIES, planLesson, type Lesson, type LessonCategory, type LessonSource, type PlaybookInput } from "./playbook";
+import { asCategory, canActivate, cleanRule, showBibleViolation, LESSON_CAP, LESSON_CATEGORIES, planLesson, type Lesson, type LessonCategory, type LessonSource, type PlaybookInput } from "./playbook";
 import { cleanViewPct, engagementScore, MIN_SAMPLE_VIEWS, quartiles, RETENTION_SETTLE_HOURS, snapshotWindow } from "./score";
+import { analystPrompt, type Scored } from "./analyst";
+
+export { analystPrompt };
 import { fetchFacebook, fetchInstagram, fetchYouTube, HttpError, type Fetched, type Getter } from "./metrics";
 import type { PronunciationOverride } from "../voice/phonetic";
 
@@ -387,23 +390,6 @@ const INSIGHT_SCHEMA = {
   required: ["rules"],
 };
 
-type Scored = { episode_id: string; title: string; engagement_score: number; hook: string | null; lines: number | null; avg_view_pct: number | null };
-
-export function analystPrompt(top: Scored[], bottom: Scored[], existing: string[]): string {
-  const row = (s: Scored) => `- "${cleanRule(s.title)}" score ${s.engagement_score}${s.avg_view_pct != null ? `, watched ${s.avg_view_pct}%` : ""}, ${s.lines ?? "?"} lines, hook: "${cleanRule(s.hook ?? "")}"`;
-  return `You are the data analyst of "Uco & Ocu", an Indonesian vertical comedy series. Compare the best and worst performing episodes (engagement score favors shares, saves, comments and watch time over raw views).
-TOP QUARTILE
-${top.map(row).join("\n")}
-BOTTOM QUARTILE
-${bottom.map(row).join("\n")}
-
-Write up to 4 atomic, actionable rules (max 25 words each, imperative, English, no em dashes) that explain the difference and would make future episodes perform like the top ones. Only patterns the data supports. Category: topic, script, pacing, voice or visual.
-
-${SHOW_BIBLE_GUARDRAIL}
-Existing rules (do not repeat): ${existing.map((r) => `"${r}"`).join("; ") || "none"}.
-Answer JSON {"rules": [{"category": "...", "rule": "..."}]}.`;
-}
-
 /**
  * When at least 3 episodes have been newly scored since the last analysis, compares the top and bottom quartiles of
  * all scored episodes and writes up to 4 "metrics_insight" rules (through learnLesson, so the 12 cap holds).
@@ -419,11 +405,17 @@ export async function analyzePatterns(now = new Date()): Promise<string | null> 
         AND ep.external_post_id = em.platform_post_id AND ep.published_at <= ${now}::timestamptz - make_interval(hours => ${RETENTION_SETTLE_HOURS})))`;
   const [{ n }] = await sql<{ n: number }[]>`SELECT count(DISTINCT em.episode_id)::int AS n FROM episode_metrics em WHERE em.captured_at > ${since} AND ${eligible}`;
   if (n < ANALYSIS_MIN_NEW) return null;
+  // Share % per row mirrors score.ts sharePct: no views, or YouTube without its Analytics numbers, is no share count
   const scored = await sql<Scored[]>`
-    SELECT m.episode_id, p.title, m.score::float8 AS engagement_score, m.pct::float8 AS avg_view_pct,
+    SELECT m.episode_id, p.title, m.score::float8 AS engagement_score, m.pct::float8 AS avg_view_pct, m.share_pct::float8 AS share_pct, m.saves,
+           p.platform_captions->'viral'->>'hookArchetype' AS hook_archetype,
+           p.platform_captions->'viral'->>'arousalEmotion' AS arousal_emotion,
+           p.platform_captions->'viral'->>'sendTarget' AS send_target,
            (SELECT s.lines->0->>'text' FROM scripts s WHERE s.project_id = m.episode_id ORDER BY s.version DESC LIMIT 1) AS hook,
            (SELECT jsonb_array_length(s.lines) FROM scripts s WHERE s.project_id = m.episode_id ORDER BY s.version DESC LIMIT 1) AS lines
-    FROM (SELECT em.episode_id, max(em.engagement_score) AS score, max(em.avg_view_pct) AS pct FROM episode_metrics em WHERE ${eligible} GROUP BY em.episode_id) m
+    FROM (SELECT em.episode_id, max(em.engagement_score) AS score, max(em.avg_view_pct) AS pct, max(em.saves)::int AS saves,
+                 max(CASE WHEN em.views > 0 AND (em.platform <> 'youtube' OR em.avg_view_pct IS NOT NULL) THEN em.shares::numeric * 100 / em.views END) AS share_pct
+          FROM episode_metrics em WHERE ${eligible} GROUP BY em.episode_id) m
     JOIN content_projects p ON p.id = m.episode_id`;
   if (scored.length < ANALYSIS_MIN_NEW) return null;
   const { top, bottom } = quartiles(scored);

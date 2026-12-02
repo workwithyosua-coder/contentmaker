@@ -1,7 +1,9 @@
 // The engagement score a post's numbers come down to, for the leaderboard and the pattern analyst. Actions that say
 // "this was worth something" (shares, saves, comments) and how much of the video people watched count far more than
 // raw views: per-view rates, so a 300-view post that got shared beats a 3,000-view post nobody touched, plus a small
-// log term for reach. Pure, so it's unit-tested.
+// log term for reach. Shares carry the highest weight (a 1 % share rate alone is worth 60 points), and Share %
+// (sharePct) is reported next to the score so the leaderboard and the analyst see the DM / send signal on its own.
+// Pure, so it's unit-tested.
 
 export type PostNumbers = { views: number; likes: number; comments: number; shares: number; saves: number; avg_view_pct: number | null };
 
@@ -46,6 +48,33 @@ export function engagementScore(m: PostNumbers): number {
   const perK = (actions / Math.max(views, VIEW_FLOOR)) * 1000;
   const watched = m.avg_view_pct == null ? 0 : W.avgViewPct * Math.min(n(m.avg_view_pct), WATCH_PCT_CAP);
   return Math.round((sampleConfidence(views) * (perK + watched) + W.reach * Math.log10(1 + views)) * 100) / 100;
+}
+
+// ------------------------------------------------------------------ Share % (shares / sends per view)
+/** Shares per 100 views that count as strong and as viral. */
+export const SHARE_STRONG_PCT = 1;
+export const SHARE_VIRAL_PCT = 2;
+
+/**
+ * Shares per view as a percentage (shares / views × 100), or null when it can't be told honestly: no views, or a
+ * YouTube row without its Analytics numbers (YouTube's share count only arrives with averageViewPercentage, so such a
+ * row has no share count, not zero shares). Instagram and Facebook rows without insights have 0 views, so null too.
+ */
+export function sharePct(r: { platform: string; views: number; shares: number; avg_view_pct: number | null }): number | null {
+  const views = n(r.views);
+  if (views <= 0) return null;
+  if (r.platform === "youtube" && r.avg_view_pct == null) return null;
+  return (n(r.shares) / views) * 100;
+}
+
+/** "viral" from 2 %, "strong" from 1 %, else null. */
+export const shareTier = (pct: number | null): "viral" | "strong" | null => (pct == null ? null : pct >= SHARE_VIRAL_PCT ? "viral" : pct >= SHARE_STRONG_PCT ? "strong" : null);
+
+/** "1.4%", "<0.1%" for a small non-zero rate, "0.0%", or "—" when there's no honest number. */
+export function formatSharePct(pct: number | null): string {
+  if (pct == null || !Number.isFinite(pct)) return "—";
+  if (pct > 0 && pct < 0.1) return "<0.1%";
+  return `${pct.toFixed(1)}%`;
 }
 
 /** The Pattern Analyst and the winning-hooks anchor only learn from settled, meaningful samples. */

@@ -1,10 +1,16 @@
 // Captions without AI: editable default titles and captions for every platform, built from the episode title and its
-// opening line by fixed rules, plus the checks the publish panel and the publish action share.
+// opening line by fixed rules (the viral caption pack's zero-AI mode, viralCaptions.ts), plus the checks the publish
+// panel and the publish action share.
 // Pure code (no server-only or AI imports), so the browser and the server run the same functions.
 
-import type { PlatformCaptions, PublishPlatform } from "./captions";
+import { clipWords, type PlatformCaptions, type PublishPlatform } from "./captions";
+import { viralPack } from "./viralCaptions";
 
-/** Character limits each platform's API accepts. The YouTube title includes the " #Shorts" ending. */
+export { clipWords };
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** Character limits each platform's API accepts. */
 export const CAPTION_LIMITS: Record<PublishPlatform, { title?: number; text: number }> = {
   tiktok: { text: 2200 },
   instagram: { text: 2200 },
@@ -20,48 +26,14 @@ export const REQUIRED: Record<PublishPlatform, { title: boolean; text: boolean }
   facebook: { title: false, text: true },
 };
 
-const BASE_TAGS = ["UcoOcu", "komedi", "edukasi"];
-const COMMENT_PROMPT = "Tim Uco atau Tim Ocu? Tulis di komentar.";
-
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
-/** Cuts at a word boundary so the result is at most `max` characters, adding "…" when it cut. */
-export function clipWords(s: string, max: number): string {
-  const t = oneLine(s);
-  if (t.length <= max) return t;
-  const cut = t.slice(0, max - 1);
-  const space = cut.lastIndexOf(" ");
-  return `${(space > max * 0.5 ? cut.slice(0, space) : cut).replace(/[\s,.;:!?-]+$/, "")}…`;
-}
-
-/** One hashtag from the episode title ("Mie Pedas Level 10" → "MiePedasLevel10"), or null when nothing usable. */
-function titleTag(title: string): string | null {
-  const tag = oneLine(title)
-    .split(" ")
-    .map((w) => w.replace(/[^\p{L}\p{N}]/gu, ""))
-    .filter(Boolean)
-    .slice(0, 4)
-    .map((w) => w[0].toUpperCase() + w.slice(1))
-    .join("");
-  return tag.length >= 3 && tag.length <= 40 ? tag : null;
-}
-
 /**
- * Default captions for every platform from the episode title and (when there is one) its opening line as the hook.
- * Same input, same output. The user edits them in the publish panel before posting.
+ * Default captions for every platform from the episode title and (when there is one) its opening line as the hook:
+ * the rule-based viral pack (a YouTube title of at most 60 characters, the Instagram "Kirim ke ..." first line, a
+ * TikTok search caption with a pinned comment, a Facebook debate line). Same input, same output. The user edits them
+ * in the publish panel before posting.
  */
 export function manualCaptions(p: { title: string; hook?: string | null }): PlatformCaptions {
-  const title = oneLine(p.title) || "Uco & Ocu";
-  const hook = p.hook ? clipWords(p.hook.replace(/^["“”']+|["“”']+$/g, ""), 150) : "";
-  const tag = titleTag(title);
-  const tags = tag ? [tag, ...BASE_TAGS] : BASE_TAGS;
-  const lead = hook && hook.toLowerCase() !== title.toLowerCase() ? `${title}\n\n${hook}` : title;
-  return {
-    // youtubeTitle() adds " #Shorts": 90 characters here keeps the final title within YouTube's 100
-    youtube: { title: clipWords(title, 90), description: `${lead}\n\n${COMMENT_PROMPT}`, tags: tags.map((t) => t.toLowerCase()) },
-    tiktok: { caption: hook ? `${title}: ${hook}` : title, hashtags: [...tags, "fyp"] },
-    instagram: { hook: title, context: hook, comment_prompt: COMMENT_PROMPT, hashtags: tags },
-    facebook: { title: clipWords(title, 255), description: `${lead}\n\n${COMMENT_PROMPT}` },
-  };
+  return viralPack({ title: p.title, hook: p.hook });
 }
 
 /** The opening spoken line of a script, used as the caption hook. */

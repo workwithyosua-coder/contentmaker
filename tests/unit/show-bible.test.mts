@@ -28,6 +28,7 @@ import {
   withCta,
 } from "../../src/lib/showBible.ts";
 import { ttsText } from "../../src/lib/voice/phonetic.ts";
+import { CTA_MAX_WORDS } from "../../src/lib/viralGrowthSkill.ts";
 import { ROOT, pathTo } from "./importGraph.mts";
 
 const BANK: BankProp[] = [
@@ -100,12 +101,14 @@ test("Show Bible content checks: thought twist, explainer card, callouts, SFX, t
   assert.equal(withOutro.length, 11);
   assert.deepEqual(withOutro.at(-1), CTA_LINE);
   assert.match(CTA_LINE.text, SHARE_CTA, "send it to a friend first");
-  assert.match(CTA_LINE.text, /follow Uco dan Ocu/);
+  assert.ok(CTA_LINE.text.split(/\s+/).length <= CTA_MAX_WORDS, "the stock outro fits 3.5 s at the measured pace");
+  assert.equal(CTA_LINE.kinetic_text, "FOLLOW @UCO.OCU", "the follow ask is on screen");
   assert.doesNotMatch(CTA_LINE.text, /(^|[^\p{L}])(cu|co)([^\p{L}]|$)/iu, "never Cu / Co");
-  assert.ok(isCtaLine(CTA_LINE) && isCtaLine({ ...CTA_LINE, emotion: "deadpan" }), "the spoken 'follow Uco dan Ocu' is the outro");
+  assert.ok(isCtaLine(CTA_LINE) && isCtaLine({ ...CTA_LINE, emotion: "deadpan" }), "a line that opens with the share is the outro");
+  assert.ok(isCtaLine({ ...CTA_LINE, emotion: "deadpan", text: "Follow Uco dan Ocu!" }), "a spoken follow still counts");
   assert.equal(SHOW_DIRECTION.split("\n")[0], "CTA: FOLLOW @UCO.OCU");
   assert.equal(parseDirection(SHOW_DIRECTION).ctaText, "FOLLOW @UCO.OCU");
-  assert.equal(ttsText(CTA_LINE.text), "Kirim ke temen lo yang masih percaya ini, terus follow U-co dan Ocu!", "Uco is spoken as a name");
+  assert.equal(ttsText(CTA_LINE.text), "Kirim ke temen yang masih percaya ini!");
   // the prompt asks for the share-first CTA, except the Affiliate Debate (its basket CTA)
   const prompt = showBiblePrompt({ format: "comedy_debate", label: "Comedy Debate", brief: "b", seed: "s", bankProps: "" });
   assert.ok(prompt.includes(SHARE_CTA_EXAMPLE));

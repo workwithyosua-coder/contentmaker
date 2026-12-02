@@ -1,12 +1,17 @@
-// Platform-specific publishing metadata written by the Copywriter at "Approve script & write captions",
-// stored on content_projects.platform_captions, and turned into each platform's final text here.
+// Platform-specific publishing metadata (the viral caption pack, publish/viralCaptions.ts, or the Copywriter), stored
+// on content_projects.platform_captions, and turned into each platform's final text here.
 // No server-only imports: the publish panel formats previews with the same functions.
+import type { ViralMeta } from "../viralGrowthSkill";
 
 export type PlatformCaptions = {
-  youtube: { title: string; description: string; tags: string[] };
-  tiktok: { caption: string; hashtags: string[] };
+  /** `hashtags`: the 3-5 description hashtags (#Shorts first); older captions have none and get #Shorts alone */
+  youtube: { title: string; description: string; tags: string[]; hashtags?: string[] };
+  /** `pinned_comment`: the copy-ready comment to pin under the TikTok post (max 150 characters) */
+  tiktok: { caption: string; hashtags: string[]; pinned_comment?: string };
   instagram: { hook: string; context: string; comment_prompt: string; hashtags: string[] };
   facebook: { title: string; description: string };
+  /** the scheduled episode's viral brief, pinned comment and readiness score (no column of its own: no migration) */
+  viral?: ViralMeta;
 };
 
 export type PublishPlatform = "youtube" | "tiktok" | "instagram" | "facebook";
@@ -16,18 +21,39 @@ const tags = (h: string[]) => h.map((t) => `#${t.replace(/^#/, "").replace(/\s+/
 /** Paragraphs separated by a blank line, skipping empty ones. */
 const paras = (...parts: string[]) => parts.map((x) => x.trim()).filter(Boolean).join("\n\n");
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
-/** YouTube title: ≤ 100 characters (API limit), always ending in #Shorts. */
+/** Cuts at a word boundary so the result is at most `max` characters, adding "…" when it cut. */
+export function clipWords(s: string, max: number): string {
+  const t = oneLine(s);
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max * 0.5 ? cut.slice(0, space) : cut).replace(/[\s,.;:!?-]+$/, "")}…`;
+}
+
+/** A searchable YouTube Shorts title is at most 60 characters: the curiosity or keyword up front, nothing else. */
+export const YT_TITLE_MAX = 60;
+
+/**
+ * YouTube title: at most 60 characters, cut at a word. No " #Shorts" suffix (a vertical video under 3 minutes is a
+ * Short anyway): #Shorts leads the description hashtags instead.
+ */
 export function youtubeTitle(c: PlatformCaptions["youtube"]) {
-  const base = c.title.replace(/#shorts/gi, "").trim();
-  return `${clip(base, 90)} #Shorts`;
+  return clipWords(c.title.replace(/#shorts/gi, ""), YT_TITLE_MAX);
+}
+
+/** The YouTube description hashtags: #Shorts first, then the topic tags, 5 at most. */
+export function youtubeHashtags(c: PlatformCaptions["youtube"]): string[] {
+  const rest = (c.hashtags ?? []).map((t) => t.replace(/^#/, "").replace(/\s+/g, "")).filter((t) => t && t.toLowerCase() !== "shorts");
+  return ["Shorts", ...new Set(rest)].slice(0, 5);
 }
 
 /** The text each platform receives (before any manual edit in the publish panel). */
 export function defaultText(platform: PublishPlatform, c: PlatformCaptions): { title?: string; text: string } {
   switch (platform) {
     case "youtube":
-      return { title: youtubeTitle(c.youtube), text: clip(`${c.youtube.description}\n\n#Shorts`, 5000) };
+      return { title: youtubeTitle(c.youtube), text: clip(paras(c.youtube.description, tags(youtubeHashtags(c.youtube))), 5000) };
     case "tiktok":
       return { text: clip(paras(c.tiktok.caption, tags(c.tiktok.hashtags)), 2200) };
     case "instagram":
