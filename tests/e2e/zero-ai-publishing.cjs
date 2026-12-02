@@ -123,8 +123,11 @@ async function seed(userId, title, custom) {
   await p.waitForFunction(() => document.querySelector('textarea[name="instagram.text"]')?.value.length > 0, null, { timeout: 20000 });
   const tt = await p.locator('textarea[name="tiktok.text"]').inputValue();
   const ytTitle = await p.locator('input[name="youtube.title"]').inputValue();
-  check('default TikTok caption from title + hook', tt.startsWith('Mie Pedas Level 10: Mie pedas level 10 itu kemenangan'), tt.split('\n')[0]);
-  check('default YouTube title ≤ 100 with #Shorts', ytTitle.length <= 100 && ytTitle.endsWith('#Shorts'), ytTitle);
+  const ytText = await p.locator('textarea[name="youtube.text"]').inputValue();
+  const igText = await p.locator('textarea[name="instagram.text"]').inputValue();
+  check('default TikTok caption: the search keywords, then a comment question', tt.startsWith('Mie Pedas Level 10: Mie pedas level 10 itu kemenangan') && /\?/.test(tt.split('\n')[0]), tt.split('\n')[0]);
+  check('default YouTube title ≤ 60, #Shorts in the description', ytTitle.length <= 60 && !/#shorts/i.test(ytTitle) && /#Shorts/.test(ytText), ytTitle);
+  check('default Instagram first line is the DM share', /^Kirim ke /.test(igText), igText.split('\n')[0]);
   check('post / schedule unlocked', !(await p.locator('button:text-is("Post now to selected")').isDisabled()) || (await p.locator('text=TikTok: choose who can watch').count()) > 0);
 
   // open every drawer, then measure the phone layout
@@ -163,7 +166,7 @@ async function seed(userId, title, custom) {
   const focused = await p.evaluate(() => document.activeElement?.getAttribute('name'));
   check('focus moved to the first blank field', focused === 'tiktok.text', focused);
   await p.screenshot({ path: `${OUT}/zero-ai-3-validation.png` });
-  await p.fill('input[name="youtube.title"]', 'Mie Pedas Level 10 #Shorts');
+  await p.fill('input[name="youtube.title"]', 'Mie Pedas Level 10');
   await p.fill('textarea[name="tiktok.text"]', 'Mie pedas level 10: menang atau siksa?');
 
   // schedule, cancel, post now

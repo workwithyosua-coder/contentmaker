@@ -35,6 +35,46 @@ const script = (affiliate: boolean, pitch: boolean) => ({
       : line({ beat: "button", speaker: "ocu", text: "Kirim ke temen lo yang es batunya bau bawang, terus follow Uco dan Ocu!", pose: "cta", callout: "FOLLOW UCO OCU" }),
   ],
 });
+// the Comedy Debate fallback: 11 lines to the Viral Growth Skill (a hook with its open question, the insight on line 6,
+// an early silent thought, a 7-word send-target CTA) and its viral brief
+const comedy = () => ({
+  title: "Kopi mahal tiap hari",
+  propSpecs: [{ slug: "ice-tray", prompt: "a silicone ice tray with a lid" }],
+  viral: {
+    hookArchetype: "contrarian_open",
+    arousalEmotion: "sharp_irony",
+    openLoopQuestion: "Kenapa es batu di freezer selalu bau bawang?",
+    sendTarget: "temen yang freezernya selalu bau bawang",
+    socialCurrencyAngle: "Migrasi aroma: molekul bau pindah ke air dingin di cetakan terbuka.",
+    searchKeywords: ["es batu bau", "freezer bau bawang", "cetakan es batu"],
+  },
+  lines: [
+    line({ beat: "hook", speaker: "uco", text: "Kenapa es batu di freezer gue bau bawang terus?!", pose: "angry", shot: "solo-uco", callout: "ES BAU BAWANG" }),
+    line({ speaker: "ocu", text: "Hah, serius lo nanya?", callout: "SERIUS" }),
+    line({ speaker: "uco", text: "Serius, es teh gue jadi rasa sambal semalam.", pose: "defensive", shot: "solo-uco", callout: "RASA SAMBAL" }),
+    line({ speaker: "ocu", text: "Freezer lo isinya sambal, bawang, sama es batu.", callout: "SAMBAL SAMA ES" }),
+    line({ speaker: "uco", text: "Bentar, bentar dulu!", pose: "shocked", shot: "solo-uco" }),
+    line({ beat: "insight", speaker: "ocu", text: "Itu migrasi aroma, molekul bau nempel ke air yang dingin.", pose: "explaining", explainerCard: "brain-badge", callout: "MIGRASI AROMA" }),
+    line({ speaker: "uco", text: "Terus gue harus gimana dong sekarang?", pose: "defensive", shot: "solo-uco" }),
+    line({ speaker: "ocu", text: "Cetakan terbuka nyerap bau dua kali lebih cepat.", layout: "takeover", statCard: "2X | BAU NEMPEL DI CETAKAN TERBUKA", prop: "ice-tray" }),
+    line({ speaker: "uco", text: "Gue udah beli tiga cetakan plastik minggu lalu.", pose: "thought", shot: "solo-uco", callout: "TIGA CETAKAN SIA-SIA" }),
+    line({ beat: "button", speaker: "ocu", text: "Es batu lo emang rasa bawang dari dulu.", pose: "deadpan", callout: "RASA BAWANG" }),
+    line({ beat: "button", speaker: "ocu", text: "Kirim ke temen yang freezernya bau bawang!", pose: "cta", callout: "FOLLOW UCO OCU" }),
+  ],
+});
+const PACK = {
+  youtubeTitle: "Es Batu Bau Bawang? Ini Biang Keroknya",
+  youtubeDescription: "Kenapa es batu bau bawang? Uco dan Ocu bahas freezer bau bawang dan cetakan es batu.",
+  youtubeHashtags: ["EsBatuBau", "FreezerBauBawang", "CetakanEsBatu"],
+  instagramHook: "Kirim ke temen yang freezernya selalu bau bawang.",
+  instagramTakeaway: "Molekul bau pindah ke air dingin di cetakan terbuka.",
+  instagramHashtags: ["EsBatuBau", "Freezer", "TipsDapur"],
+  tiktokCaption: "Es batu bau bawang terus? Ternyata freezer bau bawang bikin cetakan es batu ikut bau. Lo pernah ngalamin?",
+  tiktokHashtags: ["EsBatuBau", "FreezerBauBawang", "TipsDapur"],
+  pinnedComment: "Migrasi aroma: cetakan terbuka nyerap bau lebih cepat. Freezer lo bau apa?",
+  facebookDebate: "Tim Cetakan Bertutup atau Tim Cetakan Terbuka?",
+  facebookTakeaway: "Bau freezer pindah ke es batu lewat cetakan terbuka.",
+};
 globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const u = new URL(String(input));
   if (u.hostname !== "gemini.test") throw new Error(`unexpected ${u}`);
@@ -42,9 +82,11 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   prompts.push(prompt);
   // the QA gate's audit (the show's own rules, always checked): a pass
   if (/QA editor of "Uco & Ocu"/.test(prompt)) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"pass": true, "violations": []}' }] } }] }), { status: 200 });
+  // the 4-platform caption pack
+  if (/PAKET CAPTION/.test(prompt)) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(PACK) }] } }] }), { status: 200 });
   const affiliate = /PRODUK AFFILIATE/.test(prompt);
   const retry = /QA: /.test(prompt);
-  const body = script(affiliate, affiliate && pitchFirst && !retry);
+  const body = affiliate ? script(true, pitchFirst && !retry) : comedy();
   return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(body) }] } }] }), { status: 200 });
 }) as typeof fetch;
 
@@ -69,6 +111,15 @@ assert.ok(r1.qa.includes(NO_PRODUCT_NOTE), r1.qa.join(" | "));
 assert.ok(r1.qa.includes("QA gate pass 1: passed"), `the 11-line Comedy Debate passes the retention checks first time: ${r1.qa.join(" | ")}`);
 assert.equal(r1.lines, 11);
 assert.equal(prompts.filter((p) => /head writer "Uco & Ocu"/.test(p)).length, 1, "no Show Bible retry");
+assert.ok(prompts.some((p) => /VIRAL BLUEPRINT/.test(p)), "the Comedy Debate gets the viral blueprint");
+assert.ok(r1.qa.some((q) => /^Viral readiness \d+\/100: hook_stop_power (pass|weak)( \([^)]*\))?; open_loop_hold pass; send_target_specificity pass; zero_slow_outro pass/.test(q)), r1.qa.join(" | "));
+assert.ok(r1.qa.includes("Captions: Gemini 4-platform pack, every field within its platform rule"), r1.qa.join(" | "));
+const [cap1] = await sql`SELECT platform_captions AS c FROM content_projects WHERE id = ${r1.episodeId}`;
+assert.equal(cap1.c.viral.sendTarget, "temen yang freezernya selalu bau bawang", "the viral meta is stored with the captions");
+assert.ok(cap1.c.viral.hookArchetype && cap1.c.viral.readiness.score >= 80, JSON.stringify(cap1.c.viral));
+assert.deepEqual(cap1.c.viral.searchKeywords, ["es batu bau", "freezer bau bawang", "cetakan es batu"]);
+assert.equal(cap1.c.youtube.title, PACK.youtubeTitle);
+assert.equal(cap1.c.tiktok.pinned_comment, PACK.pinnedComment);
 assert.equal((await sql`SELECT format FROM episode_queue WHERE id = ${s1}`)[0].format, "comedy_debate");
 assert.ok(!prompts.some((p) => /PRODUK AFFILIATE/.test(p)), "no product block in a fallback prompt");
 assert.equal((await sql`SELECT affiliate_product_id FROM content_projects WHERE id = ${r1.episodeId}`)[0].affiliate_product_id, null);
@@ -92,6 +143,10 @@ assert.deepEqual([used.times_used, used.just_now], [2, true]);
 assert.equal((await sql`SELECT times_used FROM affiliate_products WHERE id = ${recent.id}`)[0].times_used, 3, "the other product is untouched");
 const lines = (await sql`SELECT lines FROM scripts WHERE project_id = ${r2.episodeId}`)[0].lines as { text: string }[];
 assert.match(lines.at(-1)!.text, /keranjang kuning/);
+assert.ok(!prompts.some((p) => /VIRAL BLUEPRINT/.test(p) && /PRODUK AFFILIATE/.test(p)), "the Affiliate Debate keeps its own CTA, no viral blueprint");
+const [cap2] = await sql`SELECT platform_captions AS c FROM content_projects WHERE id = ${r2.episodeId}`;
+assert.equal(cap2.c.viral, undefined, "no viral brief on an Affiliate Debate");
+assert.ok(cap2.c.tiktok.pinned_comment, "the pack still has a TikTok pinned comment");
 console.log("(2) product →", r2.qa.join(" | "));
 
 // (3) the slot's own product wins; a pitching first draft is regenerated exactly once

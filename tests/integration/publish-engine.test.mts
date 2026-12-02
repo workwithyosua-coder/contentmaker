@@ -43,7 +43,9 @@ try {
   const queued = await queuePublish({ userId: user.id, projectId: project.id, settings: { instagram: { text: "Custom IG caption" } } });
   assert.deepEqual(queued.sort(), ["facebook", "instagram", "tiktok", "youtube"]);
   const [yt] = await sql<{ caption: { title: string; text: string } }[]>`SELECT caption FROM episode_publications WHERE video_id = ${video.id} AND platform = 'youtube'`;
-  assert.equal(yt.caption.title, "Judul #Shorts");
+  // a Shorts title of at most 60 characters, no "#Shorts" suffix: #Shorts leads the description's hashtags
+  assert.equal(yt.caption.title, "Judul");
+  assert.match(yt.caption.text, /#Shorts/);
   const [ig] = await sql<{ caption: { text: string } }[]>`SELECT caption FROM episode_publications WHERE video_id = ${video.id} AND platform = 'instagram'`;
   assert.equal(ig.caption.text, "Custom IG caption");
 

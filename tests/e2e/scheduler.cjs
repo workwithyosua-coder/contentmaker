@@ -30,6 +30,15 @@ let scriptCalls = 0;
 // exact bank prop, 2 spaced takeover stat cards, an early silent thought, an explainer card, callouts of max 4 words
 const SHOW = (n) => ({
   title: 'Rendang diblender — inovasi atau dosa?',
+  // the viral brief (viralGrowthSkill.ts): the send target the 7-word CTA names, 3 search keywords
+  viral: {
+    hookArchetype: 'contrarian_open',
+    arousalEmotion: 'sharp_irony',
+    openLoopQuestion: 'Kenapa rendang diblender jadi jus malah bikin Ocu marah?',
+    sendTarget: 'temen yang doyan rendang diblender tiap lebaran',
+    socialCurrencyAngle: 'Rendang dimasak 4 sampai 8 jam; diblender, teksturnya hilang tapi kalorinya tetap.',
+    searchKeywords: ['jus rendang', 'rendang diblender', 'resep rendang viral'],
+  },
   propSpecs: [
     { slug: 'jus-rendang', prompt: 'a tall glass of brown rendang smoothie with a striped straw' },
     { slug: 'sendok-raksasa', prompt: 'a giant silver spoon' },
@@ -40,8 +49,8 @@ const SHOW = (n) => ({
     return {
       beat: i === 0 ? 'hook' : last ? 'button' : i === 5 ? 'insight' : i === 7 ? 'concession' : 'escalation',
       speaker: uco ? 'uco' : 'ocu',
-      text: last ? 'Kirim ke temen lo yang doyan rendang, terus follow Uco dan Ocu!' : i === 0 ? 'Rendang diblender jadi jus, gue bilang ini inovasi!' : `Baris ${i + 1}: lo serius mau minum rendang?`,
-      subtitle: last ? 'Send this to your friend who loves rendang, then follow @uco.ocu!' : `Line ${i + 1}: blended rendang talk.`,
+      text: last ? 'Kirim ke temen yang doyan rendang diblender!' : i === 0 ? 'Rendang diblender jadi jus, gue bilang ini bukan dosa!' : `Baris ${i + 1}: lo serius mau minum rendang?`,
+      subtitle: last ? 'Send this to your friend who loves blended rendang!' : `Line ${i + 1}: blended rendang talk.`,
       pose: last ? 'cta' : i === 7 ? 'thought' : uco ? (i === 2 ? 'angry' : 'triumphant') : i === 5 ? 'explaining' : 'deadpan',
       shot: uco ? 'solo-uco' : 'solo-ocu',
       callout: [0, 3, 5, 9].includes(i) ? 'JUS RENDANG 35 RIBU' : '',
@@ -62,6 +71,20 @@ const PROP_PNG = (() => {
   require('child_process').execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=white:s=512x512', '-vf', 'drawbox=x=150:y=150:w=212:h=212:color=black:t=fill,drawbox=x=160:y=160:w=192:h=192:color=0xEB6E28:t=fill,drawbox=x=220:y=210:w=40:h=40:color=white:t=fill', '-frames:v', '1', f]);
   return fs.readFileSync(f).toString('base64');
 })();
+// the 4-platform caption pack Gemini writes (viralCaptions.ts checks every field against its platform rule)
+const PACK = {
+  youtubeTitle: 'Rendang Diblender Jadi Jus? Ocu Langsung Ngamuk',
+  youtubeDescription: 'Jus rendang lagi viral. Uco dan Ocu bahas rendang diblender dan resep rendang viral.',
+  youtubeHashtags: ['JusRendang', 'RendangDiblender', 'ResepRendangViral'],
+  instagramHook: 'Kirim ke temen yang doyan rendang diblender tiap lebaran.',
+  instagramTakeaway: 'Rendang dimasak berjam-jam, diblender cuma 10 detik.',
+  instagramHashtags: ['JusRendang', 'Rendang', 'KulinerViral'],
+  tiktokCaption: 'Jus rendang beneran ada: rendang diblender ala resep rendang viral. Lo berani minum?',
+  tiktokHashtags: ['JusRendang', 'RendangDiblender', 'KulinerViral'],
+  pinnedComment: 'Rendang dimasak 4-8 jam, diblender 10 detik. Lo tim minum atau tim kunyah?',
+  facebookDebate: 'Tim Rendang Dikunyah atau Tim Rendang Diblender?',
+  facebookTakeaway: 'Teksturnya hilang, kalorinya tetap.',
+};
 const TOPICS = [
   'Lowongan Minta Pengalaman Lima Tahun Buat Fresh Graduate: Masuk Akal? Taruhannya: data pengangguran muda BPS.',
   'Kopi susu gula aren tiap pagi: hemat atau boncos?',
@@ -106,6 +129,8 @@ const mock = http
         out = { seeds: Array.from({ length: n }, (_, i) => TOPICS[i % TOPICS.length]) };
       } else if (/QA editor of "Uco & Ocu"/.test(text)) {
         out = { pass: true, violations: [] };
+      } else if (/PAKET CAPTION/.test(text)) {
+        out = PACK;
       } else if (scriptMode === 'good') {
         // the first attempt comes back short (9 lines): the Show Bible retry asks again, strictly, and gets the
         // format's target length (Comedy Debate 11, Koran Kinetik 14)
@@ -136,7 +161,7 @@ const step = async (...args) =>
   fs.rmSync(path.join(OUT, 'gh-output.txt'), { force: true });
 
   const b = await chromium.launch();
-  const page = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' })).newPage();
+  const page = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark', permissions: ['clipboard-read', 'clipboard-write'] })).newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   const results = [];
@@ -245,7 +270,12 @@ const step = async (...args) =>
   const blank = final.lines.map((l, i) => i > 0 && !visual(final.lines[i - 1]) && !visual(l) ? i + 1 : null).filter(Boolean);
   check('no dead air: no two lines in a row without a prop, callout, card or takeover (also after a prop failed)', blank.length === 0, JSON.stringify(blank));
   const takeovers = s.lines.filter((l) => l.layout === 'takeover' && l.stat);
-  check('script: 11 lines, 2 takeovers, thought, explainer, callouts of max 4 words, the share-first outro, approved', s.lines.length === 11 && takeovers.length === 2 && s.lines.every((l) => !l.kinetic_text || l.kinetic_text.split(/\s+/).length <= 4) && /^Kirim ke temen lo yang .*follow Uco dan Ocu!$/.test(s.lines.at(-1).text) && s.lines.some((l) => l.thought_bubble) && s.lines.some((l) => l.overlay === 'brain-badge') && s.lines.filter((l) => l.kinetic_text).length >= 5 && s.lines.at(-1).emotion === 'cta' && s.direction.startsWith('CTA: FOLLOW @UCO.OCU\nBGM: urgent') && s.direction.includes('BGM off on thought') && s.custom && s.approved_at && !JSON.stringify(s.lines).includes('—'));
+  check('script: 11 lines, 2 takeovers, thought, explainer, callouts of max 4 words, the 7-word send-target outro, approved', s.lines.length === 11 && takeovers.length === 2 && s.lines.every((l) => !l.kinetic_text || l.kinetic_text.split(/\s+/).length <= 4) && s.lines.at(-1).text === 'Kirim ke temen yang doyan rendang diblender!' && s.lines.some((l) => l.thought_bubble) && s.lines.some((l) => l.overlay === 'brain-badge') && s.lines.filter((l) => l.kinetic_text).length >= 5 && s.lines.at(-1).emotion === 'cta' && s.direction.startsWith('CTA: FOLLOW @UCO.OCU\nBGM: urgent') && s.direction.includes('BGM off on thought') && s.custom && s.approved_at && !JSON.stringify(s.lines).includes('—'));
+  const [vc] = await sql`SELECT platform_captions AS c FROM content_projects WHERE id = ${slot.episode_id}`;
+  check('viral: the brief, pinned comment and readiness are stored with the captions (no new column)', vc.c.viral?.sendTarget === 'temen yang doyan rendang diblender tiap lebaran' && ['contrarian_open', 'specific_number_stake', 'mid_conflict_accusation', 'myth_reversal'].includes(vc.c.viral.hookArchetype) && vc.c.viral.readiness?.score >= 80 && vc.c.viral.pinnedComment === PACK.pinnedComment, JSON.stringify(vc.c.viral));
+  check('captions: the Gemini pack, YouTube title ≤ 60 with #Shorts first in the hashtags, IG DM line, TikTok pinned comment', vc.c.youtube.title === PACK.youtubeTitle && vc.c.youtube.title.length <= 60 && vc.c.youtube.hashtags[0] === 'Shorts' && /^Kirim ke /.test(vc.c.instagram.hook) && vc.c.tiktok.pinned_comment === PACK.pinnedComment && vc.c.facebook.description.startsWith(PACK.facebookDebate), JSON.stringify({ yt: vc.c.youtube.title, ig: vc.c.instagram.hook }));
+  const runLog = (await sql`SELECT feedback FROM scripts WHERE project_id = ${slot.episode_id}`)[0].feedback;
+  check('run log: the Viral Readiness score and the caption pack source', /Viral readiness \d+\/100: hook_stop_power (pass|weak)/.test(runLog) && /Captions: Gemini 4-platform pack, every field within its platform rule/.test(runLog), runLog.slice(-300));
   const [p] = await sql`SELECT title, video_style, voice_provider, status, platform_captions IS NOT NULL AS caps FROM content_projects WHERE id = ${slot.episode_id}`;
   const [{ format }] = await sql`SELECT format FROM episode_queue WHERE id = ${target}`;
   const style = 'editorial-paper-cutout'; // every format: the schedule's visual style, Koran Kinetik by default
@@ -283,6 +313,7 @@ const step = async (...args) =>
   check('render: a video landed', v[0].n === 1);
   await step('finish', target);
   const [done] = await sql`SELECT status, handoff FROM episode_queue WHERE id = ${target}`;
+  check('finish: the TikTok hand-off carries the pinned comment', done.handoff.pinnedComment === PACK.pinnedComment, done.handoff.pinnedComment);
   check('finish: ready_to_post with the TikTok hand-off (no account connected)', done.status === 'ready_to_post' && /Cek keranjang kuning|#/.test(done.handoff.tiktokCaption ?? '') && done.handoff.notConnected.length === 3, JSON.stringify(done));
   const [job] = await sql`SELECT status FROM render_jobs WHERE id = ${slot.render_job_id}`;
   check('finish: the render job is done', job.status === 'done');
@@ -323,6 +354,15 @@ const step = async (...args) =>
   const readyRow = page.locator('li', { hasText: 'TikTok / Shopee hand-off' });
   await readyRow.getByRole('link', { name: 'Download video' }).waitFor();
   check('queue: hand-off shows Copy caption and Download', (await readyRow.getByRole('button', { name: 'Copy caption' }).count()) === 1 && (await readyRow.getByRole('link', { name: 'Download video' }).count()) === 1);
+  // the pinned comment on the TikTok hand-off card at 390 px: its text, a 44 px copy button that really copies it
+  const pinned = readyRow.locator('[data-pinned-comment]');
+  const copyPin = readyRow.getByRole('button', { name: 'Copy pinned comment' });
+  const pinBox = await copyPin.boundingBox();
+  check('queue: hand-off shows the pinned comment and its copy button (≥ 44 px)', (await pinned.innerText()).includes(PACK.pinnedComment) && pinBox && pinBox.height >= 44, pinBox && `${Math.round(pinBox.height)} px`);
+  await copyPin.click();
+  await readyRow.getByRole('button', { name: 'Copied' }).waitFor();
+  check('queue: Copy pinned comment copies it', (await page.evaluate(() => navigator.clipboard.readText())) === PACK.pinnedComment);
+  await readyRow.screenshot({ path: `${OUT}/sched-6-pinned-comment-390.png` });
   const failedRow = page.locator('li', { hasText: 'lines twice' });
   await failedRow.getByRole('link', { name: 'Run log' }).waitFor();
   check('queue: failed slot shows the reason and the run log', (await failedRow.getByRole('link', { name: 'Run log' }).count()) === 1);

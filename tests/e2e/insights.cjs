@@ -202,6 +202,15 @@ async function audit(page, label, scope = 'main') {
     const row = await page.locator('[data-leaderboard] li').first().innerText();
     check(`${vp.name}: leaderboard row with platform`, row.includes('Kopi susu review test') && row.includes('TikTok, logged by hand'), row.replace(/\n/g, ' | '));
     check(`${vp.name}: leaderboard numbers are tabular`, (await page.locator('[data-leaderboard] li .tabular-nums').count()) >= 2);
+    // Share %: 22 shares on 1,500 views (1.5 %, strong), then on 400 views (5.5 %, viral); tabular, inside the screen
+    const shareCell = page.locator('[data-leaderboard] li').first().locator('[data-share-pct]');
+    const shareText = (await shareCell.innerText()).replace(/\s+/g, ' ').trim();
+    const numeric = await shareCell.evaluate((el) => getComputedStyle(el).fontVariantNumeric);
+    check(`${vp.name}: Share % column (shares / views, strong / viral tier, tabular)`, (firstVisit ? /^1\.5% Share % strong$/ : /^5\.5% Share % viral$/).test(shareText) && numeric.includes('tabular-nums'), `${shareText}; ${numeric}`);
+    const shareBox = await shareCell.boundingBox();
+    check(`${vp.name}: Share % sits inside the screen`, Boolean(shareBox) && shareBox.x >= 0 && shareBox.x + shareBox.width <= vp.width, shareBox && `${Math.round(shareBox.x)}-${Math.round(shareBox.x + shareBox.width)} px of ${vp.width}`);
+    check(`${vp.name}: the Share % note (no em dash in the copy)`, /Share % is shares per 100 views: 1% is strong, 2% is viral\./.test(await page.locator('[data-section="leaderboard"]').innerText()));
+    if (phone) await page.locator('[data-section="leaderboard"]').screenshot({ path: `${OUT}/insights-share-pct-390.png` });
 
     // Playbook: Pause / Resume, Edit (Escape cancels, focus returns), Edit + save
     const rule = page.locator('[data-rule]').first();

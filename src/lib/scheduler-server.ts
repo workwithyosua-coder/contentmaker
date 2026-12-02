@@ -2,15 +2,29 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { ManualLine } from "./manualScriptParser";
 import type { ProgressUpdate } from "./slotProgress";
-import { LEGACY_SHOW_DIRECTION, lineRange, PROP_STYLE, targetFor, SHOW_SCHEMA, showDirection, dropProp, betterAttempt, episodePropName, mapPropSlugs, parsePropSpecs, showBibleProblems, showBiblePrompt, withCta, type PropSpec } from "./showBible";
+import { CTA_LINE, LEGACY_SHOW_DIRECTION, lineRange, PROP_STYLE, targetFor, showSchema, showDirection, dropProp, betterAttempt, episodePropName, mapPropSlugs, parsePropSpecs, showBibleProblems, showBiblePrompt, withCta, type PropSpec } from "./showBible";
 import manifest from "../../video/src/assets/assetManifest.json";
 import { PNG_PROPS } from "../../video/src/props/library";
 import { db } from "./db";
 import { parseSeeds } from "./gemini-core";
 import { autoFormat, bankTopics, pickPillars, pillarOfSource, topicPrompt, topicProblems, type PillarId } from "./topics";
 import { geminiImage, geminiJson, geminiText } from "./gemini-text";
-import { hookLine, manualCaptions } from "./publish/manualCaptions";
+import { hookLine } from "./publish/manualCaptions";
 import { saveCaptions } from "./publish/approval";
+import type { PlatformCaptions } from "./publish/captions";
+import { CAPTION_PACK_SCHEMA, captionPackPrompt, mergeCaptionPack, viralPack, type PackInput } from "./publish/viralCaptions";
+import {
+  ctaFor,
+  normalizeBrief,
+  OPEN_LOOP_AUDIT_RULE,
+  pickHookArchetype,
+  viralLog,
+  viralReadiness,
+  weakCriteria,
+  type ViralBrief,
+  type ViralMeta,
+  type ViralReadiness,
+} from "./viralGrowthSkill";
 import {
   AUTO_TARGETS,
   DEFAULT_RULE,
@@ -72,6 +86,8 @@ export type QueueRow = {
 };
 export type Handoff = {
   tiktokCaption: string | null;
+  /** the comment to pin under the TikTok post: the Affiliate Debate's product comment, else the viral pack's */
+  pinnedComment?: string | null;
   queued: string[];
   postAt: string;
   notConnected: string[];
@@ -510,8 +526,28 @@ export async function scriptSlot(
   const tunableTarget = playbook?.targetLines ?? null;
   const playbookText = playbook ? playbookBlock({ ...playbook, targetLines: targetFor(format, tunableTarget) }) : "";
   const formatMin = lineRange(format)[0];
+  // the viral brief (Comedy Debate, Koran Kinetik): the hook archetype rotates across the user's recent episodes (stored
+  // with their captions), never the one the last episode used
+  const paced = format === "comedy_debate" || format === "koran_kinetik";
+  const recentHooks = paced
+    ? (
+        await sql<{ a: string | null }[]>`
+          SELECT platform_captions->'viral'->>'hookArchetype' AS a FROM content_projects
+          WHERE user_id = ${s.user_id} AND platform_captions ? 'viral' ORDER BY created_at DESC LIMIT 8`
+      ).map((x) => x.a)
+    : [];
+  const archetype = paced ? pickHookArchetype(recentHooks) : null;
   // the Show Bible script; a short or flat one is retried once with the problems spelled out, then the better kept
-  type Attempt = { title: string; lines: ManualLine[]; problems: string[]; props: PropSpec[]; names: Record<string, string>; rawCallouts: (string | null)[] };
+  type Attempt = {
+    title: string;
+    lines: ManualLine[];
+    problems: string[];
+    props: PropSpec[];
+    names: Record<string, string>;
+    rawCallouts: (string | null)[];
+    brief: ViralBrief | null;
+    briefProblems: string[];
+  };
   const write = async (strict: string[] | undefined, temperature: number): Promise<Attempt> => {
     const draft = await geminiJson<DraftScript>(
       showBiblePrompt({
@@ -524,14 +560,19 @@ export async function scriptSlot(
         playbook: playbookText,
         targetLines: tunableTarget,
         product,
+        viral: archetype,
       }),
-      SHOW_SCHEMA,
+      showSchema(paced),
       { temperature },
     );
     const props = parsePropSpecs(draft.propSpecs);
     const names = Object.fromEntries(props.map((p) => [p.slug, episodePropName(p.slug, episodeId)]));
     const clean = sanitizeScript({ ...draft, lines: mapPropSlugs(draft.lines ?? [], names) }, { fresh: Object.values(names), bank }, seed.slice(0, 80), 1);
-    const lines = withCta(clean.lines, format);
+    const vb = archetype ? normalizeBrief(draft.viral, { archetype, format, topic: seed }) : null;
+    let lines = withCta(clean.lines, format);
+    // an appended stock outro becomes the brief's send-target CTA when that fits 3.5 s
+    const send = vb && lines.at(-1) === CTA_LINE ? ctaFor(vb.brief.sendTarget) : null;
+    if (send) lines = [...lines.slice(0, -1), { ...CTA_LINE, text: send, subtitle: "Send this to someone who needs it!" }];
     const used = props.filter((p) => lines.some((l) => l.prop_tag === names[p.slug]));
     // the callouts as Gemini wrote them (the cleaner cuts them to 4 words; the QA gate must see the long ones), lined
     // up with the cleaned lines (the same lines sanitizeScript keeps, then null for an appended CTA)
@@ -540,7 +581,7 @@ export async function scriptSlot(
       .filter((d) => (d.speaker === "uco" || d.speaker === "ocu") && String(d.text ?? "").trim())
       .map((d) => (d.thought === true || d.thought_bubble === true || String(d.pose ?? d.emotion ?? "").toLowerCase() === "thought" ? null : (d.callout ?? null)));
     while (rawCallouts.length < lines.length) rawCallouts.push(null);
-    return { title: clean.title, lines, problems: showBibleProblems(lines, format), props: used, names, rawCallouts };
+    return { title: clean.title, lines, problems: showBibleProblems(lines, format), props: used, names, rawCallouts, brief: vb?.brief ?? null, briefProblems: vb?.problems ?? [] };
   };
   let best: Attempt | null = null;
   let lastError = "";
@@ -564,17 +605,27 @@ export async function scriptSlot(
     const gate = await runQaGate({
       draft: best,
       rules,
-      showRules: SHOW_AUDIT_RULES,
+      showRules: paced ? [...SHOW_AUDIT_RULES, OPEN_LOOP_AUDIT_RULE] : SHOW_AUDIT_RULES,
       audit: (lines, r) => geminiJson<{ pass: boolean; violations: string[] }>(auditPrompt(lines, r), AUDIT_SCHEMA, { temperature: 0.1 }),
       // retention (line window, cold hook, ≤ 2 lecture beats in a row, ≤ 4-word callouts, silent thoughts, a sharp
-      // payoff + share CTA); the Affiliate Debate also: no pitch in lines 1-2, a real problem setup, a basket CTA
-      extra: (lines, d) => [...retentionProblems(lines, { format, rawCallouts: d.rawCallouts }), ...(product ? affiliateQaProblems(lines, product) : [])],
+      // payoff + share CTA); the Affiliate Debate also: no pitch in lines 1-2, a real problem setup, a basket CTA; the
+      // viral brief and the hard Viral Readiness checks (stop-power hook, held open loop, send-target CTA, no slow outro)
+      extra: (lines, d) => [
+        ...retentionProblems(lines, { format, rawCallouts: d.rawCallouts }),
+        ...(product ? affiliateQaProblems(lines, product) : []),
+        ...(d.brief ? [...d.briefProblems, ...viralReadiness(lines, d.brief, { format }).hardProblems] : []),
+      ],
       regenerate: (critique) => write([...critique.map((c) => `QA: ${c}`), ...best!.problems], 0.6),
     });
     qa = [...qa, ...gate.log];
-    for (const l of qa) console.log(`[scheduler] slot ${id} ${l}`);
     // the repair still has to be a usable Show Bible script: keep it only when it isn't shorter than the minimum
     if (gate.final !== best && gate.final.lines.length >= formatMin) best = gate.final;
+  }
+  // the final script's Viral Readiness score (all 5 criteria), for the run log and the stored meta
+  let readiness: ViralReadiness | null = null;
+  if (best?.brief) {
+    readiness = viralReadiness(best.lines, best.brief, { format });
+    qa.push(viralLog(readiness));
   }
   if (!best) throw new Error(lastError || "Gemini returned no script.");
   if (best.lines.length < formatMin) throw new Error(`Gemini wrote only ${best.lines.length} lines twice (a scheduled ${FORMATS[format].label} needs at least ${formatMin}). Retry or regenerate the slot.`);
@@ -582,6 +633,14 @@ export async function scriptSlot(
   const missing = missingProps(script.lines, bank, Object.values(best.names));
   if (missing.length) throw new Error(`The script names props that don't exist: ${missing.join(", ")}.`); // never happens: sanitizeScript resolves every tag
   const title = script.title;
+  // the 4-platform viral caption pack: Gemini writes it, every field is checked against its platform rule, and a
+  // field that breaks one (or the whole pack, when Gemini fails) comes from the rule-based pack
+  const pack = await writeCaptionPack({ title, hook: hookLine(script.lines), topic: seed, brief: best.brief }, script.lines);
+  qa.push(pack.log);
+  for (const l of qa) console.log(`[scheduler] slot ${id} ${l}`);
+  const viral: ViralMeta | null = best.brief
+    ? { ...best.brief, pinnedComment: pack.captions.tiktok.pinned_comment ?? null, readiness: readiness ? { score: readiness.score, weak: weakCriteria(readiness) } : null }
+    : null;
   const [d] = await sql<{ id: string }[]>`
     INSERT INTO content_directions (user_id, title, prompt, platforms, formats)
     VALUES (${s.user_id}, ${title.slice(0, 80)}, ${seed}, '{tiktok,instagram,youtube,facebook}'::platform_t[], '{short_video}') RETURNING id`;
@@ -604,10 +663,7 @@ export async function scriptSlot(
     VALUES (${p.id}, 1, ${title}, ${seconds}, ${sql.json(script.lines as never)}, '[]',
             ${`Autonomous scheduler: ${FORMATS[format].label}, Uco & Ocu Show Bible, written by Gemini from the topic seed "${seed}".${best.problems.length ? ` Still short of the Show Bible after one retry: ${best.problems.join("; ")}.` : ""}${qa.length ? ` ${qa.join(" | ")}.` : ""}`},
             ${showDirection(r.visual_style)}, true, now())`;
-  await saveCaptions(
-    p.id,
-    manualCaptions({ title, hook: hookLine(script.lines) }),
-  );
+  await saveCaptions(p.id, viral ? { ...pack.captions, viral } : pack.captions);
   // the Affiliate Debate's distribution copy (real links or explicit placeholders), and the product marked used once
   if (product) {
     const { saveEpisodeAffiliate } = await import("./affiliate/server");
@@ -618,6 +674,17 @@ export async function scriptSlot(
   await sql`UPDATE episode_queue SET episode_id = ${p.id}, handoff = ${sql.json({ props: freshProps } as never)}, updated_at = now() WHERE id = ${id}`;
   await move(id, "scripting", "voicing");
   return { episodeId: p.id, title, reused: false, lines: script.lines.length, qa };
+}
+
+/** The viral caption pack for a scheduled episode, and one run-log line saying where each part came from. */
+async function writeCaptionPack(input: PackInput, lines: { speaker: string; text: string }[]): Promise<{ captions: PlatformCaptions; log: string }> {
+  try {
+    const raw = await geminiJson<Record<string, unknown>>(captionPackPrompt({ ...input, lines }), CAPTION_PACK_SCHEMA, { temperature: 0.7 });
+    const { captions, fixes } = mergeCaptionPack(raw, input);
+    return { captions, log: `Captions: Gemini 4-platform pack${fixes.length ? `; ${fixes.length} field(s) from the rules (${fixes.join("; ")})` : ", every field within its platform rule"}` };
+  } catch (e) {
+    return { captions: viralPack(input), log: `Captions: rule-based 4-platform pack (Gemini failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)})` };
+  }
 }
 
 // ------------------------------------------------------------------ step 2: voices (a few lines per call)
@@ -923,13 +990,8 @@ export async function finishSlot(
         at: postAt.getTime() > Date.now() + 60_000 ? postAt : null,
       })
     : [];
-  const [proj] = await sql<
-    {
-      platform_captions: {
-        tiktok: { caption: string; hashtags: string[] };
-      } | null;
-    }[]
-  >`SELECT platform_captions FROM content_projects WHERE id = ${s.episode_id}`;
+  const [proj] = await sql<{ platform_captions: PlatformCaptions | null; pinned_comment: string | null }[]>`
+    SELECT platform_captions, pinned_comment FROM content_projects WHERE id = ${s.episode_id}`;
   const { defaultText } = await import("./publish/captions");
   const tiktokText =
     targets.includes("tiktok_drafts") && proj?.platform_captions
@@ -938,8 +1000,10 @@ export async function finishSlot(
           asFormat(s.format),
         )
       : null;
+  const pinned = targets.includes("tiktok_drafts") ? (proj?.pinned_comment?.trim() || proj?.platform_captions?.tiktok?.pinned_comment?.trim() || null) : null;
   const handoff: Handoff = {
     tiktokCaption: tiktokText,
+    pinnedComment: pinned,
     queued,
     postAt: postAt.toISOString(),
     notConnected: wanted.filter((t) => !have.has(t)),

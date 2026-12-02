@@ -283,7 +283,7 @@ test("the QA gate retries exactly once with the critique (lecture run, long call
   assert.match(thought.log[1], /^QA gate pass 2 \(repair\): still/);
   // the scheduler wires it: show rules, raw callouts, retention + affiliate checks, a regenerate with the critique
   const server = read("src/lib/scheduler-server.ts");
-  assert.match(server, /showRules: SHOW_AUDIT_RULES,/);
+  assert.match(server, /showRules: paced \? \[\.\.\.SHOW_AUDIT_RULES, OPEN_LOOP_AUDIT_RULE\] : SHOW_AUDIT_RULES,/);
   assert.match(server, /retentionProblems\(lines, \{ format, rawCallouts: d\.rawCallouts \}\)/);
   assert.match(server, /if \(gate\.final !== best && gate\.final\.lines\.length >= formatMin\) best = gate\.final;/);
 });

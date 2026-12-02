@@ -8,6 +8,7 @@ import { TunablesForm } from "@/components/insights/tunables-form";
 import { Pronunciations } from "@/components/insights/pronunciations";
 import { getOverrides, getTunablesState, leaderboard, listLessons, loggableEpisodes } from "@/lib/insights/server";
 import { LESSON_CAP } from "@/lib/insights/playbook";
+import { formatSharePct, sharePct, shareTier, SHARE_STRONG_PCT, SHARE_VIRAL_PCT } from "@/lib/insights/score";
 import {
   addPronunciationAction,
   deleteLessonAction,
@@ -118,7 +119,10 @@ async function LeaderboardBody() {
         </p>
       ) : (
         <ol className="space-y-2" data-leaderboard>
-          {rows.map((r, i) => (
+          {rows.map((r, i) => {
+            const share = sharePct(r);
+            const tier = shareTier(share);
+            return (
             <li key={r.episode_id} className="grid grid-cols-[2rem_1fr] gap-x-2 gap-y-1 rounded-card border border-border p-3 sm:grid-cols-[2rem_1fr_auto]">
               <span className="row-span-2 text-lg font-semibold tabular-nums text-muted">{i + 1}</span>
               <div className="min-w-0">
@@ -135,17 +139,41 @@ async function LeaderboardBody() {
                   {PLATFORM_LABEL[r.platform] ?? r.platform}, {r.snapshot_window === "manual" ? "logged by hand" : `${r.snapshot_window} snapshot`}
                 </p>
               </div>
-              <p className="text-sm tabular-nums sm:row-span-2 sm:text-right">
-                <span className="block text-xl font-semibold">{r.engagement_score.toFixed(1)}</span>
-                <span className="text-xs text-muted">score</span>
-              </p>
+              <div className="flex items-start gap-5 text-sm tabular-nums sm:row-span-2 sm:justify-end sm:text-right">
+                <p>
+                  <span className="block text-xl font-semibold">{r.engagement_score.toFixed(1)}</span>
+                  <span className="text-xs text-muted">score</span>
+                </p>
+                <p data-share-pct={share == null ? "" : share.toFixed(2)}>
+                  <span className="block text-xl font-semibold">{formatSharePct(share)}</span>
+                  <span className="text-xs text-muted">
+                    Share %
+                    {tier && " "}
+                    {tier && (
+                      <span
+                        className="rounded-label px-1.5 py-0.5 font-semibold"
+                        style={tier === "viral" ? { background: "var(--win-bg)", color: "var(--win)" } : { background: "var(--good-bg)", color: "var(--good)" }}
+                      >
+                        {tier}
+                      </span>
+                    )}
+                  </span>
+                </p>
+              </div>
               <p className="col-start-2 text-xs tabular-nums text-muted">
                 {fmtNum(r.views)} views, {fmtNum(r.likes)} likes, {fmtNum(r.comments)} comments, {fmtNum(r.shares)} shares, {fmtNum(r.saves)} saves
                 {r.avg_view_pct != null ? `, ${r.avg_view_pct.toFixed(0)}% watched` : ""}
               </p>
             </li>
-          ))}
+            );
+          })}
         </ol>
+      )}
+      {rows.length > 0 && (
+        <p className="text-xs text-muted">
+          Share % is shares per 100 views: {SHARE_STRONG_PCT}% is strong, {SHARE_VIRAL_PCT}% is viral. A dash means no views yet, or the platform gave no
+          share count.
+        </p>
       )}
       <TikTokForm episodes={episodes} action={logTikTokAction} />
     </div>

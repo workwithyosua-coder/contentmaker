@@ -4,6 +4,7 @@
 import type { ManualLine } from "./manualScriptParser";
 import { cleanHandle } from "./voice/phonetic";
 import { SFX_NAMES, STAT_SUBLINE_MAX, type EpisodeFormat, cleanCalloutText } from "./scheduler";
+import { CTA_MAX_SECONDS, CTA_MAX_WORDS, SHARE_TRIGGER, VIRAL_SCHEMA, viralPromptBlock, type HookArchetype } from "./viralGrowthSkill";
 
 export const CTA_HANDLE = "@UCO.OCU";
 /** The first, outro-only direction scheduled scripts carried (upgraded to showDirection() at render time). */
@@ -31,8 +32,12 @@ export const MIN_LINES = 10;
 
 export type FormatSpec = { lines: [number, number]; seconds: string; takeovers: [number, number]; thoughts: [number, number]; explainer: number; structure: string };
 
-/** The share-first outro: "Kirim ke temen lo yang [situasi], terus follow Uco dan Ocu!" (3-4 s). */
-export const SHARE_CTA_EXAMPLE = "Kirim ke temen lo yang [situasi relevan], terus follow Uco dan Ocu!";
+/**
+ * The share-first outro: sent to the episode's send target in at most 7 words, so it fits 3.5 s at the cast's measured
+ * 2.2 words / s (viralGrowthSkill.ts). The animated end card carries FOLLOW @UCO.OCU.
+ */
+export const SHARE_CTA_EXAMPLE = "Kirim ke [send target singkat]!";
+const CTA_SECONDS = String(CTA_MAX_SECONDS).replace(".", ",");
 
 /**
  * The high-retention 5-stage beat blueprint (Comedy Debate and Koran Kinetik), with each format's line numbers and
@@ -45,7 +50,7 @@ function blueprint(b: { insight: string; thoughts: string; insightTime: string; 
   (2) PING-PONG KONTRAS, baris 2-4: minimal 2 interjeksi kilat (3-7 kata, sekitar 1,0-1,8 detik) supaya topik serius tetap hidup, bukan kuliah datar.
   (3) INSIGHT + BUKTI, baris ${b.insight} (${b.insightTime}): SATU mekanisme / konsep ber-NAMA yang nyata + SATU angka konkret (Rupiah, data resmi, riset) di ${b.takeovers}. MAKSIMAL 2 baris penjelasan / info berturut-turut, lalu potong dengan reaksi. DILARANG klaim balasan yang ngawur atau tidak bisa dicek.
   (4) RESET BATIN, baris ${b.thoughts}: thought: true lebih awal (BGM turun), sebaiknya Uco lalu Ocu. Keduanya membuka kontradiksi manusiawi yang nyata TENTANG TOPIK INI (bukan lelucon acak), dan tidak ada yang menjawab atau bereaksi dengan suara terhadap baris thought.
-  (5) PAYOFF + CTA SHARE, 2-3 baris terakhir (${b.payoffTime}): punchline sarkas / ironis yang tajam (BUKAN ceramah moral / iklan layanan masyarakat), lalu CTA 3-4 detik: "${SHARE_CTA_EXAMPLE}"`;
+  (5) PAYOFF + CTA SHARE, 2-3 baris terakhir (${b.payoffTime}): punchline sarkas / ironis yang tajam (BUKAN ceramah moral / iklan layanan masyarakat), lalu CTA maksimal ${CTA_SECONDS} detik (${CTA_MAX_WORDS} kata): "${SHARE_CTA_EXAMPLE}"`;
 }
 
 /** The target line count for a format from the Live Studio Tunables' target (12-16, default 14): Koran Kinetik uses
@@ -143,6 +148,11 @@ export const SHOW_SCHEMA = {
   required: ["title", "propSpecs", "lines"],
 };
 
+/** The schema for one slot: Comedy Debate and Koran Kinetik also return the viral brief (viralGrowthSkill.ts). */
+export function showSchema(viral: boolean) {
+  return viral ? { ...SHOW_SCHEMA, properties: { ...SHOW_SCHEMA.properties, viral: VIRAL_SCHEMA }, required: [...SHOW_SCHEMA.required, "viral"] } : SHOW_SCHEMA;
+}
+
 /**
  * The accepted line range: the format's own window (Comedy Debate 10-12, Koran Kinetik 12-14, others 13-15). The
  * tunable target only picks a length inside it (targetFor); it never widens it. Never below MIN_LINES.
@@ -169,6 +179,8 @@ export function showBiblePrompt(p: {
   targetLines?: number | null;
   /** Affiliate Debate: the product this episode sells (from the Affiliate Product Bank) */
   product?: { name: string; category: string; problem_angle: string; price_idr: number } | null;
+  /** Comedy Debate / Koran Kinetik: the hook archetype the rotation assigned (adds the viral blueprint and brief) */
+  viral?: HookArchetype | null;
 }): string {
   const range = lineRange(p.format);
   const f = { ...FORMAT_SPEC[p.format], lines: range };
@@ -186,7 +198,7 @@ STRUKTUR (wajib)
 - ${
     p.format === "affiliate"
       ? `Baris terakhir: outro CTA dari Ocu dengan pose cta (lihat bagian PRODUK AFFILIATE).`
-      : `Baris terakhir: CTA share-first dari Ocu dengan pose cta, 3-4 detik: "${SHARE_CTA_EXAMPLE}" (situasinya nyambung ke topik). Subtitle: "Send this to your friend who ..., then follow @uco.ocu!".`
+      : `Baris terakhir: CTA share dari Ocu dengan pose cta, maksimal ${CTA_MAX_WORDS} kata (sekitar ${CTA_SECONDS} detik): "${SHARE_CTA_EXAMPLE}" (send target yang nyambung ke topik, mis. "Kirim ke temen yang hobi antibiotik!"). Subtitle: "Send this to ...!". Ajakan follow @uco.ocu sudah ada di kartu penutup animasi.`
   } Kalau menulis handle, tulis PERSIS "@uco.ocu". DILARANG mengeja titiknya ("uco titik ocu", "uco dot ocu", "akun uco titik ocu").
 - Sebelum CTA: tutup dengan twist kemunafikan yang lucu atau punchline keras kepala (mis. Uco tetap beli sambil ngeles). DILARANG penutup moral ala karangan sekolah / PSA, DILARANG Uco tiba-tiba sadar dan setuju jadi baik.
 - thought: pakai pose "thought" untuk monolog batin (${f.thoughts[0]}-${f.thoughts[1]} baris): pengakuan dalam hati yang DIAM, tidak terdengar tokoh lain, jadi baris berikutnya TIDAK menjawabnya. Callout-nya 2-5 kata (teks italic di gelembung).
@@ -209,7 +221,7 @@ ARAHAN VISUAL (jangan ada yang kosong)
 - callout 2-4 kata HURUF BESAR (MAKSIMAL 4 kata, lebih dari itu = gagal) di setiap beat penekanan (hook, angka, punchline, CTA), minimal 5 baris.
 - propSpecs: 2-3 objek KHUSUS episode ini (mis. untuk skincare: botol serum mahal, struk belanja). Setiap prompt: satu objek tunggal, bahasa Inggris, tanpa teks kecuali diminta. Pasang slug-nya di field prop pada baris yang membahas objek itu, termasuk baris inspecting (Ocu memeriksa objeknya). Baris thought hanya memakai prop kalau objek itu memang yang sedang dipikirkan tokoh di baris itu (mis. saldo ATM Uco, bukan kopi Ocu dari baris sebelumnya); kalau tidak, prop "none" dan gelembungnya menampilkan 2-4 kata.
 - Minimal 75% baris punya sesuatu di layar selain karakter: prop, callout, explainerCard atau statCard. Jangan ada dua baris berturut-turut yang kosong.
-${p.bankProps ? `- Prop lama yang boleh dipakai HANYA jika objeknya persis sama: ${p.bankProps}. Jangan pernah memakai prop yang tidak berhubungan.\n` : ""}${
+${p.bankProps ? `- Prop lama yang boleh dipakai HANYA jika objeknya persis sama: ${p.bankProps}. Jangan pernah memakai prop yang tidak berhubungan.\n` : ""}${p.viral && p.format !== "affiliate" ? `${viralPromptBlock(p.viral)}\n` : ""}${
     p.strict?.length
       ? `
 PERCOBAAN SEBELUMNYA DITOLAK karena: ${p.strict.join("; ")}.
@@ -283,10 +295,12 @@ export function rhythmProblems(lines: Pick<ManualLine, "speaker" | "text" | "lay
   return out;
 }
 
-export const isCtaLine = (l: Pick<ManualLine, "speaker" | "emotion" | "text">) => l.emotion === "cta" || /follow\s*@?uco\.?ocu|follow\s+uco\s+(dan|&)\s+ocu/i.test(l.text);
+/** A share trigger in the outro: send it to / tag a specific friend, group, family member, boss... */
+export const SHARE_CTA = SHARE_TRIGGER;
 
-/** A share trigger in the outro: send it to / tag a specific friend, group or family member. */
-export const SHARE_CTA = /\b(kirim(in)?|share|bagi(in|kan)?|tag|teruskan)\b[^.!?]{0,30}\b(temen|teman|sahabat|grup|keluarga|orang|bestie|pacar|ortu|nyokap|bokap|bos|atasan|rekan)/i;
+/** The outro: the cta pose, a spoken follow, or a line that opens with the share ("Kirim ke temen yang ..."). */
+export const isCtaLine = (l: Pick<ManualLine, "speaker" | "emotion" | "text">) =>
+  l.emotion === "cta" || /follow\s*@?uco\.?ocu|follow\s+uco\s+(dan|&)\s+ocu/i.test(l.text) || (/^\s*(kirim(in)?|share|tag|teruskan)\b/i.test(l.text) && SHARE_CTA.test(l.text));
 
 /** Which of two attempts to keep: a passing one, else more lines, else fewer problems. */
 export function betterAttempt<T extends { lines: ManualLine[]; problems: string[] }>(a: T | null, b: T): T {
@@ -300,8 +314,8 @@ export function betterAttempt<T extends { lines: ManualLine[]; problems: string[
 export const CTA_LINE: ManualLine = {
   beat: "button",
   speaker: "ocu",
-  text: "Kirim ke temen lo yang masih percaya ini, terus follow Uco dan Ocu!",
-  subtitle: "Send this to your friend who still believes it, then follow @uco.ocu!",
+  text: "Kirim ke temen yang masih percaya ini!",
+  subtitle: "Send this to a friend who still believes it!",
   expression: "calm",
   thought_bubble: false,
   visual: "",
