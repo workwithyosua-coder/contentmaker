@@ -27,6 +27,15 @@ const lum = (c) => {
 };
 const ratio = (a, c) => (Math.max(lum(a), lum(c)) + 0.05) / (Math.min(lum(a), lum(c)) + 0.05);
 const hours = (h) => new Date(Date.now() + h * 3600_000);
+/** Waits until `loc` is the focused element (focus lands a frame late after autoFocus or requestAnimationFrame). */
+async function waitFocused(loc, timeout = 5000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if ((await loc.count()) === 1 && (await loc.evaluate((el) => el === document.activeElement))) return true;
+    await new Promise((res) => setTimeout(res, 25));
+  }
+  return false;
+}
 
 (async () => {
   const [u] = await sql`SELECT id FROM users ORDER BY created_at LIMIT 1`;
@@ -69,6 +78,7 @@ const hours = (h) => new Date(Date.now() + h * 3600_000);
   const ttRow = page.locator('[data-tiktok-handoff-row]');
   check('accounts: a TikTok row says hand-off only and points to Insights', (await ttRow.innerText()).includes('Hand-off only, no login') && (await ttRow.locator('a[href="/insights#tiktok-metrics"]').count()) === 1);
   // Instagram, Facebook and YouTube keep their rows: a connect link, or "Waiting for setup" without their app keys
+  await page.locator('main li', { hasText: 'Instagram' }).first().waitFor();
   const apiRows = await page.evaluate(() =>
     [...document.querySelectorAll('main li')]
       .filter((li) => !li.hasAttribute('data-tiktok-handoff-row'))
@@ -141,11 +151,13 @@ const hours = (h) => new Date(Date.now() + h * 3600_000);
   await page.keyboard.press('Enter');
   const confirm = banner.locator('[data-confirm-skip]');
   await confirm.waitFor();
-  const focusOnConfirm = await confirm.evaluate((el) => el === document.activeElement);
-  check('skip: inline confirm, focus on "Skip 2 slots"', focusOnConfirm && (await confirm.innerText()) === 'Skip 2 slots');
+  // autoFocus lands a frame after the confirm mounts: wait for it (Escape is handled by the confirm group)
+  const focusOnConfirm = await waitFocused(confirm);
+  const active = await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 120));
+  check('skip: inline confirm, focus on "Skip 2 slots"', focusOnConfirm && (await confirm.innerText()) === 'Skip 2 slots', active);
   await page.keyboard.press('Escape');
   await skip.waitFor();
-  const back = await page.waitForFunction(() => document.activeElement?.hasAttribute('data-skip-overdue'), null, { timeout: 3000 }).then(() => true, () => false);
+  const back = await waitFocused(skip);
   check('skip: Escape backs out, focus returns to Skip overdue slots', back);
   check('skip: nothing skipped yet', (await sql`SELECT count(*)::int AS n FROM episode_queue WHERE schedule_id = ${sc.id} AND status = 'failed'`)[0].n === 0);
   // Bump: Loading, then moved (topics kept, published untouched)

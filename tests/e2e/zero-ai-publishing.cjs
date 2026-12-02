@@ -94,11 +94,11 @@ async function seed(userId, title, custom) {
     await p.waitForTimeout(1000);
     await p.reload();
   }
-  await p.waitForFunction(() => document.querySelector('textarea[name="tiktok.text"]')?.value.length > 0, null, { timeout: 20000 });
+  await p.waitForFunction(() => document.querySelector("textarea[data-tiktok-caption]")?.value.length > 0, null, { timeout: 20000 });
   check('Gemini down: the AI path did call Gemini (the mock works)', aiCalls > 0, `${aiCalls} call(s)`);
   // non-empty alerts only: Next's route announcer is an always-mounted, empty role=alert region
   const alerts = (await p.locator('[role=alert]').allInnerTexts()).filter((t) => t.trim());
-  const fallbackCaption = await p.locator('textarea[name="tiktok.text"]').inputValue();
+  const fallbackCaption = await p.locator("textarea[data-tiktok-caption]").inputValue();
   check('Gemini down: the rule-based captions fill in, no error card', alerts.length === 0 && fallbackCaption.startsWith('Mie Pedas Level 10'), JSON.stringify({ alerts, caption: fallbackCaption.slice(0, 80) }));
   await p.screenshot({ path: `${OUT}/zero-ai-1-gemini-fallback.png`, fullPage: false });
 
@@ -167,7 +167,8 @@ async function seed(userId, title, custom) {
       .filter((x) => x.h < 44);
   });
   const counted = await p.evaluate(() => document.querySelector('#shared-caption').closest('form').parentElement.querySelectorAll('button, summary, select').length);
-  check('tap targets ≥ 44 px in the publish card', small.length === 0 && counted >= 8, `${counted} controls; too small: ${JSON.stringify(small)}`);
+  // three API platforms (TikTok is the hand-off below): 3 drawers, the YouTube visibility, Apply, Post now, Schedule
+  check('tap targets ≥ 44 px in the publish card', small.length === 0 && counted >= 7, `${counted} controls; too small: ${JSON.stringify(small)}`);
 
   // shared caption → every selected platform
   await p.fill('#shared-caption', 'Tim Uco atau Tim Ocu? Mie pedas level 10 menurut sains.');

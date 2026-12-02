@@ -124,21 +124,34 @@ const outputs = () => Object.fromEntries(fs.readFileSync(path.join(OUT, 'edge-gh
   const outA = outputs();
   check('A: the existing script is reused', prepA.includes('kept the script of "Skincare Mahal Investasi Wajah"') && (await sql`SELECT count(*)::int AS n FROM scripts WHERE project_id = ${fa.episode_id}`)[0].n === 1);
   check('A: on the retry Gemini TTS is asked again (still 429), Edge TTS makes the takes', /Gemini TTS quota hit/.test(prepA), `${tts.length} Gemini TTS requests`);
-  const takesA = await sql`SELECT line_index, ai_prompt, mime_type, duration_ms FROM recordings WHERE project_id = ${fa.episode_id} AND is_selected ORDER BY line_index`;
-  check('A: 14 Edge TTS base takes (RVC base mark, WAV)', takesA.length === N && takesA.every((t) => t.ai_prompt.startsWith('[gemini_tts_rvc:base] edge-tts id-ID-ArdiNeural') && t.mime_type === 'audio/wav' && t.duration_ms > 500), JSON.stringify(takesA.map((t) => t.ai_prompt.slice(22))));
+  const takesA = await sql`SELECT line_index, ai_prompt, mime_type, storage_path, size_bytes, duration_ms FROM recordings WHERE project_id = ${fa.episode_id} AND is_selected ORDER BY line_index`;
+  check('A: 14 Edge TTS base takes (RVC base mark), stored as 128 kbps MP3', takesA.length === N && takesA.every((t) => t.ai_prompt.startsWith('[gemini_tts_rvc:base] edge-tts id-ID-ArdiNeural') && t.mime_type === 'audio/mpeg' && t.storage_path.endsWith('.mp3') && t.duration_ms > 500), JSON.stringify(takesA.map((t) => [t.ai_prompt.slice(22, 40), t.mime_type])));
+  // ~16 KB a second at 128 kbps; the 48 kHz 16-bit WAV it replaces is 96 KB a second
+  const kbps = takesA.map((t) => Math.round((t.size_bytes * 8) / t.duration_ms));
+  check('A: the MP3 takes run ~128 kbps (the WAVs they replace: 768 kbps)', kbps.every((k) => k >= 110 && k <= 150), kbps.join(','));
   check('A: per-pose prosody (Uco shocked thought, Ocu cta)', /rate=-4% pitch=-2Hz pose=thought/.test(takesA[4].ai_prompt) && /rate=\+3% pitch=-2Hz pose=cta/.test(takesA[13].ai_prompt) && /rate=\+4% pitch=\+8Hz pose=defensive/.test(takesA[2].ai_prompt));
   check('A: speech frames logged per line', (prepA.match(/speech frames \d+–\d+/g) ?? []).length === N);
   check('A: render job with voice=rvc', outA.voice === 'rvc' && outA.episode_id === fa.episode_id, JSON.stringify(outA));
   await run('npx', ['tsx', 'rvc-stage.mts', fa.episode_id, '--base', base], { cwd: path.join(ROOT, 'video'), env: env({ RVC_FAKE: '1', JOB_ID: outA.job_id, SLOT_ID: a.id }) });
   const [pa] = await sql`SELECT progress_stage, progress_percent, progress_detail FROM episode_queue WHERE id = ${a.id}`;
   check('A: RVC reported per line, ending at 75% (Own Voice: voices 30-55, RVC 55-75)', pa.progress_stage === 'converting_voice' && pa.progress_percent === 75 && pa.progress_detail === `Converting voice ${N} of ${N}`, JSON.stringify(pa));
-  const conv = await sql`SELECT ai_prompt FROM recordings WHERE project_id = ${fa.episode_id} AND is_selected ORDER BY line_index`;
+  const conv = await sql`SELECT ai_prompt, mime_type, storage_path FROM recordings WHERE project_id = ${fa.episode_id} AND is_selected ORDER BY line_index`;
   check('A: RVC converted every Edge TTS take (origin kept)', conv.length === N && conv.every((t) => /^\[rvc\] converted from .* \(edge-tts\)$/.test(t.ai_prompt)), conv[0]?.ai_prompt);
+  check('A: the RVC takes are stored as MP3 too (it read the MP3 base takes)', conv.every((t) => t.mime_type === 'audio/mpeg' && /-rvc-\d+\.mp3$/.test(t.storage_path)), conv[0]?.storage_path);
   const manifest = await (await fetch(`${base}/api/render/${fa.episode_id}`, { headers: { Authorization: `Bearer ${process.env.RENDER_TOKEN}` } })).json();
   check('A: the renderer sees them as ai_edge (no second speed-up)', manifest.lines.every((l) => l.audioSource === 'ai_edge'), manifest.lines.map((l) => l.audioSource).join(','));
   if (process.env.RENDER === '1') {
     const r = await run('npx', ['tsx', 'render.mts', fa.episode_id, '--base', base], { cwd: path.join(ROOT, 'video'), env: env({ JOB_ID: outA.job_id }), maxBuffer: 1 << 26 });
-    console.log(r.stdout.split('\n').filter((l) => /done:|line 0\d|uploaded/.test(l)).join('\n'));
+    console.log(r.stdout.split('\n').filter((l) => /done:|line 0\d|uploaded|fast start/.test(l)).join('\n'));
+    // the MP4 the renderer uploaded: H.264 under the 3.5 Mbps cap, AAC 128k, the index (moov) before the media
+    const [v] = await sql`SELECT storage_path, size_bytes, duration_ms FROM episode_videos WHERE project_id = ${fa.episode_id} ORDER BY created_at DESC LIMIT 1`;
+    const file = path.join(ROOT, '.local-storage', v.storage_path);
+    const probe = JSON.parse(require('child_process').execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,bit_rate:format=bit_rate', '-of', 'json', file]).toString());
+    const vs = probe.streams.find((x) => x.codec_type === 'video');
+    const as = probe.streams.find((x) => x.codec_type === 'audio');
+    const head = fs.readFileSync(file).subarray(0, 64);
+    const firstBoxes = [head.toString('latin1', 4, 8), head.toString('latin1', 4 + head.readUInt32BE(0), 8 + head.readUInt32BE(0))];
+    check('A: the rendered MP4: H.264 ≤ 3.5 Mbps (+ buffer), AAC ~128k, moov first (fast start)', vs.codec_name === 'h264' && Number(vs.bit_rate) <= 3_700_000 && as.codec_name === 'aac' && Number(as.bit_rate) <= 140_000 && firstBoxes.join(',') === 'ftyp,moov', JSON.stringify({ video: vs.bit_rate, audio: as.bit_rate, boxes: firstBoxes, mb: (v.size_bytes / 1e6).toFixed(1), s: v.duration_ms / 1000 }));
   } else {
     await sql`INSERT INTO episode_videos (project_id, script_id, storage_path, size_bytes, duration_ms) SELECT ${fa.episode_id}, id, ${`${fa.episode_id}/t.mp4`}, 10, 7000 FROM scripts WHERE project_id = ${fa.episode_id}`;
   }
@@ -154,11 +167,12 @@ const outputs = () => Object.fromEntries(fs.readFileSync(path.join(OUT, 'edge-gh
   const [sb] = await sql`SELECT status, episode_id, error_message FROM episode_queue WHERE id = ${b.id}`;
   check('B: a 429 doesn\'t fail the slot', prepB.ok && sb.status === 'rendering', sb.error_message ?? sb.status);
   check('B: the worker log says Edge TTS fallback was used', /Gemini TTS quota hit \(.*RESOURCE_EXHAUSTED|Gemini TTS quota hit.*Edge TTS fallback used for the remaining 11 line\(s\)/.test(prepB.out), prepB.out.split('\n').find((l) => /quota/.test(l)));
-  const takesB = await sql`SELECT line_index, ai_prompt FROM recordings WHERE project_id = ${sb.episode_id} AND is_selected ORDER BY line_index`;
+  const takesB = await sql`SELECT line_index, ai_prompt, mime_type FROM recordings WHERE project_id = ${sb.episode_id} AND is_selected ORDER BY line_index`;
   const gem = takesB.filter((t) => /^\[gemini_tts\]/.test(t.ai_prompt ?? ''));
   const edge = takesB.filter((t) => /^\[edge_tts\] edge-tts/.test(t.ai_prompt ?? ''));
   check('B: Gemini takes kept, Edge TTS only for the 11 lines left', takesB.length === N && gem.length === 3 && edge.length === 11 && edge.every((t) => t.line_index >= 3), takesB.map((t) => (t.ai_prompt ?? '').slice(0, 12)).join(' | '));
   check('B: render without RVC', outputs().voice === 'none');
+  check('B: Edge TTS takes are MP3; the Gemini TTS takes (made in the app) are WAV', edge.every((t) => t.mime_type === 'audio/mpeg') && gem.every((t) => t.mime_type === 'audio/wav'), takesB.map((t) => t.mime_type).join(','));
   // after Edge TTS, the next voice call finds nothing left: no further Gemini TTS request
   // (line 4's 429: 1 request + 3 paced retries, then the fallback; nothing after it)
   check('cached: once voiced, nothing is voiced again (0 left, no extra Gemini call)', /voice: 0 new Gemini TTS take\(s\), 0 line\(s\) without a take/.test(prepB.out) && tts.length === ttsOk + 4, `${tts.length} TTS requests`);

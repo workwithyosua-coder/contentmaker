@@ -216,8 +216,11 @@ test("flag off hides the Product Bank, Affiliate Debate in the slot and Create s
   const editor = read("src/components/scheduler.tsx");
   assert.match(editor, /const formats = affiliate \? FORMAT_IDS : FORMAT_IDS\.filter\(\(f\) => f !== "affiliate"\);/);
   assert.match(editor, /\{formats\.map\(\(f\) => \(/, "the slot format selector lists the filtered formats");
-  assert.match(read("src/app/create/page.tsx"), /\{affiliateEnabled\(\) && \(\s*<Card title="Affiliate Debate">/);
-  assert.match(read("src/app/insights/page.tsx"), /\{affiliateEnabled\(\) && \(/);
+  // read at request time (a gate after connection()), never in the prerendered shell where it would be the build's value
+  assert.match(read("src/app/create/page.tsx"), /<Suspense fallback=\{null\}>\s*<AffiliateGate>\s*<Card title="Affiliate Debate">/);
+  assert.match(read("src/app/insights/page.tsx"), /<Suspense fallback=\{null\}>\s*<AffiliateGate>\s*<Section id="affiliate" title="Affiliate Conversions">/);
+  assert.match(read("src/components/affiliate-gate.tsx"), /await connection\(\);\s*return affiliateEnabled\(\) \? children : null;/);
+  assert.match(read("src/app/schedule/page.tsx"), /await connection\(\);[\s\S]*const affiliate = affiliateEnabled\(\);/, "Schedule reads it after connection()");
   // the scheduler never makes, nor runs, an Affiliate Debate with the flag off
   const server = read("src/lib/scheduler-server.ts");
   assert.match(server, /plan\.some\(\(p\) => p\.format === "affiliate"\) && affiliateEnabled\(\)/);

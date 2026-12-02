@@ -457,15 +457,17 @@ export function OverdueSlots({ count }: { count: number }) {
   const [busy, setBusy] = useState<"bump" | "skip" | null>(null);
   const [confirming, setConfirming] = useState(false);
   const skipRef = useRef<HTMLButtonElement>(null);
-  const run = (which: "bump" | "skip") =>
+  // the busy label is set outside the transition (an update inside an async transition only lands when it ends)
+  const run = (which: "bump" | "skip") => {
+    setBusy(which);
+    setState(null);
     start(async () => {
-      setBusy(which);
-      setState(null);
       const res = await (which === "bump" ? bumpOverdueAction() : skipOverdueAction()).catch(() => null);
       setState(res ?? { ok: false, message: "No answer from the server: nothing was changed. Try again." });
       setConfirming(false);
       setBusy(null);
     });
+  };
   const back = () => {
     setConfirming(false);
     requestAnimationFrame(() => skipRef.current?.focus());
@@ -478,8 +480,10 @@ export function OverdueSlots({ count }: { count: number }) {
         <span className="font-semibold">{n} past their time.</span> Bump or skip {count === 1 ? "it" : "them"} so turning on
         Auto-execute doesn&apos;t make {count === 1 ? "it" : "them all"} at once.
       </p>
+      {/* keyed: each branch mounts fresh, so the confirm button takes focus (autoFocus) instead of React reusing the
+          Skip button's node, focus and all, for Keep */}
       {!confirming ? (
-        <div className="flex flex-wrap gap-2">
+        <div key="actions" className="flex flex-wrap gap-2">
           <button type="button" className="btn btn-secondary" disabled={pending} aria-busy={busy === "bump"} onClick={() => run("bump")} data-bump-overdue>
             {busy === "bump" ? "Bumping..." : "Bump overdue to next window"}
           </button>
@@ -489,6 +493,7 @@ export function OverdueSlots({ count }: { count: number }) {
         </div>
       ) : (
         <div
+          key="confirm"
           role="group"
           aria-label={`Confirm skipping ${count} overdue slot${count === 1 ? "" : "s"}`}
           className="flex flex-wrap items-center gap-2"

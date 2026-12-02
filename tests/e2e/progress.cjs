@@ -117,12 +117,12 @@ const report = (id, body, token = TOKEN) =>
   const p0 = polls;
   await page.waitForTimeout(9000);
   check('hidden tab: polling paused (no requests for 9 s)', polls === p0, `${polls - p0}`);
+  const p1 = polls; // counted from the moment the tab is shown: its one immediate check included
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await page.waitForFunction(() => document.querySelector('ol[data-polling]')?.getAttribute('data-polling') === 'on');
-  const p1 = polls;
   await page.waitForTimeout(9000);
   // shown again: one status check right away, then every 4 s
   check('visible again: one check on return, then polling every 4 s', polls - p1 >= 3 && polls - p1 <= 4, `${polls - p1} requests in 9 s`);
