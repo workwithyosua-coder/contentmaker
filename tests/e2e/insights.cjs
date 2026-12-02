@@ -172,7 +172,9 @@ async function audit(page, label, scope = 'main') {
     await page.locator('[data-section="pronunciation"] form').waitFor();
     check(`${vp.name}: one h1 "Insights"`, (await page.locator('h1').allInnerTexts()).join('|') === 'Insights');
     const h2 = await page.locator('main section h2').allInnerTexts();
-    check(`${vp.name}: five section headings`, h2.length === 5 && /^Leaderboard$/.test(h2[0]) && /^Active Playbook Rules 1 \/ 12 active$/.test(h2[1]) && h2[2] === 'Live Studio Tunables' && h2[3] === 'Affiliate Conversions' && h2[4] === 'Pronunciation Dictionary', h2.join(' | '));
+    // Affiliate Conversions shows only with the Affiliate flag on (tests/e2e/affiliate.cjs covers it); this suite runs
+    // with the flag off, the default
+    check(`${vp.name}: four section headings, no Affiliate Conversions (flag off)`, h2.length === 4 && /^Leaderboard$/.test(h2[0]) && /^Active Playbook Rules 1 \/ 12 active$/.test(h2[1]) && h2[2] === 'Live Studio Tunables' && h2[3] === 'Pronunciation Dictionary', h2.join(' | '));
     const primaries = await page.locator('main .btn-primary').count();
     check(`${vp.name}: one amber primary on /insights`, primaries === 1, String(primaries));
 

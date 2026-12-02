@@ -151,6 +151,7 @@ async function Episode({
   const working = project.status === "captioning";
   // "Approve script & write captions" didn't finish: offer the no-AI way through
   const captionStepFailed = !!latestScript && !working && !!project.last_error && !pubProject?.platform_captions && project.status === "awaiting_script_approval";
+  const downloadUrl = video ? await videoDownloadUrl(video.storage_path, `${project.title ?? "episode"}.mp4`) : null;
 
   return (
     <div className="space-y-4">
@@ -363,7 +364,7 @@ async function Episode({
             {video.duration_ms ? `, ${Math.round(video.duration_ms / 1000)} s long` : ""}.
           </p>
           <div className="mt-3 flex flex-wrap items-start gap-2">
-            <a href={await videoDownloadUrl(video.storage_path, `${project.title ?? "episode"}.mp4`)} className="btn btn-secondary">
+            <a href={downloadUrl ?? undefined} className="btn btn-secondary">
               Download MP4
             </a>
             {video.drive_url ? (

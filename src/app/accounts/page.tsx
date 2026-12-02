@@ -107,6 +107,7 @@ async function AccountsList({ searchParams }: { searchParams: PageProps<"/accoun
       : sp.warn === "no_instagram"
         ? "Your Facebook Page is connected, but no Instagram account is linked to it. Link Instagram to the Page (Page settings → Linked accounts), then tap Reconnect."
         : null;
+  const studioAssets = await listStudioAssets().catch(() => []);
 
   return (
     <div className="space-y-4">
@@ -197,7 +198,7 @@ async function AccountsList({ searchParams }: { searchParams: PageProps<"/accoun
       {/* #studio-assets: the booth's and episode page's "missing voice model" links land here */}
       <div id="studio-assets" className="scroll-mt-4">
         <Card title="Studio Assets">
-          <StudioAssetsPanel initial={await listStudioAssets().catch(() => [])} />
+          <StudioAssetsPanel initial={studioAssets} />
         </Card>
       </div>
 

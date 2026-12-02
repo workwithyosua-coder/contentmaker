@@ -106,7 +106,7 @@ const mock = http
   await status.waitFor();
   const progressText = await status.innerText();
   check('running: live progress, tabular-nums, in an aria-live region', /^Redoing line [1-3] of 3 with Gemini TTS \(Free\)…$/.test(progressText) && (await status.evaluate((e) => getComputedStyle(e).fontVariantNumeric)) === 'tabular-nums' && (await desk.locator('[data-redo-status]').getAttribute('aria-live')) === 'polite', progressText);
-  const radiosLocked = await desk.getByLabel('ElevenLabs').isDisabled();
+  const radiosLocked = await desk.getByLabel('Own Voice (Gemini + RVC)').isDisabled();
   const uploadLocked = (await desk.locator('label:has-text("Upload full voice-over")').getAttribute('aria-disabled')) === 'true' && (await desk.locator('label:has-text("Upload full voice-over") input[type=file]').isDisabled());
   const redoOneLocked = await desk.locator('details fieldset').evaluate((f) => f.disabled);
   const cursor = await desk.locator('label:has-text("Upload full voice-over")').evaluate((e) => getComputedStyle(e).cursor);

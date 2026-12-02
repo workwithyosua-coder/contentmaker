@@ -157,7 +157,6 @@ const step = async (...args) =>
 (async () => {
   const [u] = await sql`SELECT id FROM users ORDER BY created_at LIMIT 1`;
   await sql`DELETE FROM content_schedules WHERE user_id = ${u.id}`;
-  await sql`DELETE FROM prop_bank WHERE user_id = ${u.id}`;
   fs.rmSync(path.join(OUT, 'gh-output.txt'), { force: true });
 
   const b = await chromium.launch();
@@ -223,18 +222,16 @@ const step = async (...args) =>
   check('queue: no horizontal overflow', (await overflow()) <= 0);
   await page.locator('section', { hasText: 'Upcoming queue' }).screenshot({ path: `${OUT}/sched-2-queue.png` });
 
-  // ---- Prop Bank: tag a prop, switch one off
-  const row = (name) => page.locator('li', { has: page.locator(`code:text-is("${name}")`) });
-  check('props: the repo props are listed', (await row('nasi-padang-blender').count()) === 1 && (await row('bubur-kerupuk').count()) === 1);
-  await row('bubur-kerupuk').getByLabel('Keywords').fill('kerupuk, krupuk, crackers');
-  await row('bubur-kerupuk').getByRole('button', { name: 'Save tags' }).click();
-  await row('bubur-kerupuk').getByText('Saved 3 tags.').waitFor();
-  await row('bubur-mixed').getByLabel('Use in unattended episodes').uncheck();
-  await row('bubur-mixed').getByRole('button', { name: 'Save tags' }).click();
-  await row('bubur-mixed').getByText(/won't use this prop/).waitFor();
-  const bank = await sql`SELECT name, keywords, vetted FROM prop_bank WHERE user_id = ${u.id} ORDER BY name`;
-  check('props: tags and the vetted switch saved', bank.find((r) => r.name === 'bubur-kerupuk')?.keywords.join() === 'kerupuk,krupuk,crackers' && bank.find((r) => r.name === 'bubur-mixed')?.vetted === false, JSON.stringify(bank));
-  await page.locator('section', { hasText: 'Prop Bank' }).last().screenshot({ path: `${OUT}/sched-3-props.png` });
+  // ---- no Prop Bank; the Affiliate UI is off by default (NEXT_PUBLIC_ENABLE_AFFILIATE / ENABLE_AFFILIATE unset)
+  check('props: no Prop Bank card (per-episode fresh props only)', (await page.locator('h2, h3').filter({ hasText: /Prop Bank/ }).count()) === 0 && (await page.getByRole('button', { name: 'Save tags' }).count()) === 0);
+  check('affiliate off: no Affiliate Product Bank', (await page.getByText('Affiliate Product Bank').count()) === 0);
+  const formatOptions = await page.getByLabel('Slot 1 format').locator('option').allInnerTexts();
+  check('affiliate off: no Affiliate Debate in the slot format selector', formatOptions.length > 0 && !formatOptions.some((o) => /Affiliate/.test(o)), formatOptions.join(', '));
+  await page.goto(`${base}/create`);
+  check('affiliate off: no Affiliate Debate card on Create', (await page.getByText('Affiliate Debate', { exact: true }).count()) === 0);
+  await page.goto(`${base}/insights`);
+  check('affiliate off: no Affiliate Conversions on /insights', (await page.getByText(/Affiliate Conversions/).count()) === 0);
+  await page.goto(`${base}/schedule`);
 
   // ---- the worker: plan (tick) claims the second topic's slot by id, then prepare → render → finish
   const target = (await sql`SELECT id FROM episode_queue WHERE user_id = ${u.id} AND topic_seed = 'Rendang diblender jadi jus'`)[0].id;
@@ -259,7 +256,7 @@ const step = async (...args) =>
   const [s] = await sql`SELECT lines, custom, approved_at, direction FROM scripts WHERE project_id = ${slot.episode_id}`;
   const ep6 = slot.episode_id.replace(/-/g, '').slice(0, 6);
   const tags = s.lines.map((l) => l.prop_tag);
-  check('props: fresh prop on its beat, exact bank prop kept, unrelated leftover and failed image → none', tags[0] === `jus-rendang-${ep6}` && tags[1] === 'bubur-kerupuk' && tags[3] === 'none' && tags[5] === 'none' && !tags.includes('kalkulator-9-juta') && !tags.includes('nasi-padang-blender'), JSON.stringify(tags.slice(0, 6)));
+  check('props: fresh prop on its beat; a repo / old bank prop, an unrelated leftover and a failed image → none', tags[0] === `jus-rendang-${ep6}` && tags[1] === 'none' && tags[3] === 'none' && tags[5] === 'none' && !tags.includes('kalkulator-9-juta') && !tags.includes('nasi-padang-blender'), JSON.stringify(tags.slice(0, 6)));
   const png = path.join(ROOT, `.local-storage/custom-assets/props/jus-rendang-${ep6}.png`);
   const alpha = fs.existsSync(png) ? require('child_process').execFileSync('python3', ['-c', `from PIL import Image\nim = Image.open(${JSON.stringify(png)}); w, h = im.size\nprint(im.mode, im.getpixel((1, 1))[3], im.getpixel((w // 2 - 20, h // 2 - 25))[3])`]).toString().trim() : 'missing';
   check('props: generated with 2 style references, cut out (transparent background, interior white kept), uploaded', /^RGBA 0 255$/.test(alpha) && requests.filter((r) => r.image).every((r) => r.refs === 2), alpha);
@@ -286,7 +283,7 @@ const step = async (...args) =>
   check('voices: Gemini TTS got the line only as text, the acting cue only as speechMetadata.style', ttsReqs.length > 0 && ttsReqs.every((r) => r.text && !/Bacakan|Ucapkan persis|tanpa menambah|style:/i.test(r.text) && r.style && r.style.length > 10), JSON.stringify(ttsReqs[0] && { text: ttsReqs[0].text, style: ttsReqs[0].style }));
   check('voices: one take per line; gemini-3.8-flash-tts 404 → gemini-3.8-flash-lite-tts', takes[0].n === 11 && lite === 11 && requests.some((r) => /gemini-3\.8-flash-tts:/.test(r.url)), `${takes[0].n} takes, ${lite} lite-tts calls`);
   const outputs = fs.readFileSync(path.join(OUT, 'gh-output.txt'), 'utf8');
-  check('prepare: workflow outputs episode_id, job_id, voice=none', outputs.includes(`episode_id=${slot.episode_id}`) && outputs.includes(`job_id=${slot.render_job_id}`) && outputs.includes('voice=none'));
+  check('prepare: workflow outputs episode_id, job_id, voice=none, voice_provider=gemini_tts (RVC steps skipped)', outputs.includes(`episode_id=${slot.episode_id}`) && outputs.includes(`job_id=${slot.render_job_id}`) && outputs.includes('voice=none') && outputs.includes('voice_provider=gemini_tts\n'));
 
   const [pv] = await sql`SELECT progress_stage, progress_percent, progress_detail FROM episode_queue WHERE id = ${target}`;
   check('progress: the worker reported real voicing (no RVC: 30-75 %), last line at 75%', pv.progress_stage === 'voicing' && pv.progress_percent === 75 && pv.progress_detail === 'Voicing line 11 of 11', JSON.stringify(pv));
@@ -401,7 +398,6 @@ const step = async (...args) =>
   // cleanup
   const eps = await sql`SELECT episode_id FROM episode_queue WHERE user_id = ${u.id} AND episode_id IS NOT NULL`;
   await sql`DELETE FROM content_schedules WHERE user_id = ${u.id}`;
-  await sql`DELETE FROM prop_bank WHERE user_id = ${u.id}`;
   for (const e of eps) await sql`DELETE FROM content_projects WHERE id = ${e.episode_id}`;
   await sql.end();
   await b.close();

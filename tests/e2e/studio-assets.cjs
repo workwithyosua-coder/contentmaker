@@ -33,11 +33,12 @@ const sql = postgres(process.env.DATABASE_URL, { onnotice: () => {} });
 
   // ---- Accounts → Studio Assets
   await p.goto(`${base}/accounts`);
-  const card = p.locator('section', { has: p.locator('h2:text-is("Studio Assets"), h3:text-is("Studio Assets")') }).first();
+  // the sprite and urgent-BGM groups only: the four Own-Voice model slots on the same page add 4 more "Missing" rows
+  const groups = p.locator('section[aria-label="Uco (Angry)"], section[aria-label="Ocu (Angry)"], section[aria-label="Urgent BGM"]');
   await p.getByText('Upload character sprites and default audio once from your phone. Reused across all episodes.').scrollIntoViewIfNeeded();
   check('helper text shown', true);
   for (const g of ['Uco (Angry)', 'Ocu (Angry)', 'Urgent BGM']) check(`group ${g}`, (await p.locator(`h3:text-is("${g}")`).count()) === 1);
-  check('all five slots start Missing', (await p.locator('.stamp:text-is("Missing")').count()) === 5);
+  check('all five slots start Missing', (await groups.locator('.stamp:text-is("Missing")').count()) === 5, `${await groups.locator('.stamp:text-is("Missing")').count()}`);
   check('no horizontal overflow (Accounts)', (await overflow()) <= 0, `${await overflow()} px`);
   const small = await p.evaluate(() => {
     const host = [...document.querySelectorAll('h3')].find((h) => h.textContent === 'Uco (Angry)').closest('div.min-w-0');

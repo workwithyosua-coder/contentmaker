@@ -1,5 +1,6 @@
-// Autonomous scheduler: slot generation in WIB (>= 2 a day), Prop Bank resolution (unattended scripts never name a
-// missing prop), queue status transitions, the non-fatal Studio Assets bucket limit, and zero Anthropic calls.
+// Autonomous scheduler: slot generation in WIB (>= 2 a day), props (an unattended script uses only its episode's own
+// fresh props, never a missing one), queue status transitions, the non-fatal Studio Assets bucket limit, and zero
+// Anthropic calls.
 // Pure code: no database, no network, no AI. Run: npm run test:unit
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -17,7 +18,6 @@ import {
   formatWib,
   missingProps,
   normalizeRule,
-  parseKeywords,
   plannedSlots,
   resolveProp,
   sanitizeScript,
@@ -26,7 +26,6 @@ import {
   statusAfterPublishing,
   utcToWib,
   wibToUtc,
-  type BankProp,
 } from "../../src/lib/scheduler.ts";
 import { ROOT, pathTo } from "./importGraph.mts";
 
@@ -145,30 +144,21 @@ test("bulk topics fill the next open slots in order and never overwrite a manual
     { id: "b", seed: "Harga cabai" },
     { id: "d", seed: "Paylater kopi" },
   ]);
-  assert.deepEqual(parseKeywords("Kopi,  es kopi; LATTE\nkopi,"), ["kopi", "es kopi", "latte"]);
 });
 
-// ------------------------------------------------------------------ Prop Bank
-const BANK: BankProp[] = [
-  { name: "nasi-padang-blender", keywords: ["rendang", "nasi padang", "blender"], category: null, vetted: true, available: true },
-  { name: "bubur-kerupuk", keywords: ["kerupuk", "bubur"], category: null, vetted: true, available: true },
-  { name: "bubur-mixed", keywords: ["diaduk"], category: null, vetted: false, available: true }, // switched off
-  { name: "es-kopi-susu", keywords: ["kopi"], category: null, vetted: true, available: false }, // no file
-];
-
-test("props: the episode's own fresh props or an exact vetted name; never a keyword guess, never an unrelated leftover", () => {
+// ------------------------------------------------------------------ props: per-episode fresh only
+test("props: only the episode's own fresh props; a repo or old Prop Bank name, a keyword guess or a leftover never", () => {
   const fresh = ["serum-mahal-1a2b3c"];
-  assert.equal(resolveProp("serum-mahal-1a2b3c", fresh, BANK), "serum-mahal-1a2b3c");
-  assert.equal(resolveProp("bubur-kerupuk", fresh, BANK), "bubur-kerupuk", "an exact vetted bank prop the script names");
-  assert.equal(resolveProp("BUBUR-KERUPUK", fresh, BANK), "bubur-kerupuk");
-  assert.equal(resolveProp("sate-padang", fresh, BANK), "none", "no keyword fallback (it used to pick nasi-padang-blender)");
-  assert.equal(resolveProp("kalkulator-9-juta", fresh, BANK), "none", "an unrelated leftover is never attached");
-  assert.equal(resolveProp("bubur-mixed", fresh, BANK), "none", "not vetted");
-  assert.equal(resolveProp("es-kopi-susu", fresh, BANK), "none", "no file");
-  assert.equal(resolveProp(null, fresh, BANK), "none");
-  assert.equal(resolveProp("none", fresh, BANK), "none", "a line about nasi padang without a tag gets nothing guessed");
-  assert.deepEqual(missingProps([{ prop_tag: "serum-mahal-1a2b3c" }, { prop_tag: "none" }], BANK, fresh), []);
-  assert.deepEqual(missingProps([{ prop_tag: "kalkulator-9-juta" }], BANK, fresh), ["kalkulator-9-juta"]);
+  assert.equal(resolveProp("serum-mahal-1a2b3c", fresh), "serum-mahal-1a2b3c");
+  assert.equal(resolveProp("SERUM-MAHAL-1A2B3C", fresh), "serum-mahal-1a2b3c");
+  assert.equal(resolveProp("bubur-kerupuk", fresh), "none", "a repo / Prop Bank prop is no longer recycled");
+  assert.equal(resolveProp("sate-padang", fresh), "none", "no keyword fallback");
+  assert.equal(resolveProp("kalkulator-9-juta", fresh), "none", "an unrelated leftover is never attached");
+  assert.equal(resolveProp(null, fresh), "none");
+  assert.equal(resolveProp("none", fresh), "none");
+  assert.equal(resolveProp("serum-mahal-1a2b3c", []), "none", "nothing generated for this episode: no prop");
+  assert.deepEqual(missingProps([{ prop_tag: "serum-mahal-1a2b3c" }, { prop_tag: "none" }], fresh), []);
+  assert.deepEqual(missingProps([{ prop_tag: "kalkulator-9-juta" }], fresh), ["kalkulator-9-juta"]);
 });
 
 test("an unattended script never references a missing prop, and its visual fields are never blank", () => {
@@ -184,11 +174,12 @@ test("an unattended script never references a missing prop, and its visual field
       { beat: "button", speaker: "wasit", text: "Saya juga mau ngomong" },
     ],
   };
-  const { title, lines } = sanitizeScript(draft, { fresh: [], bank: BANK }, "fallback");
+  const { title, lines } = sanitizeScript(draft, { fresh: ["jus-rendang"] }, "fallback");
   assert.equal(title, "Rendang diblender, inovasi?", "no em dash");
   assert.equal(lines.length, 6, "an unknown speaker is dropped");
-  assert.deepEqual(missingProps(lines, BANK), []);
-  assert.deepEqual(lines.map((l) => l.prop_tag), ["none", "none", "bubur-kerupuk", "none", "none", "none"]);
+  assert.deepEqual(missingProps(lines, ["jus-rendang"]), []);
+  // only the episode's own fresh prop (the repo's bubur-kerupuk is not recycled); the inspecting button line holds it
+  assert.deepEqual(lines.map((l) => l.prop_tag), ["jus-rendang", "none", "none", "none", "none", "jus-rendang"]);
   assert.ok(lines.every((l) => !/—/.test(`${l.text} ${l.subtitle}`)));
   assert.equal(lines[0].important_message?.headline.split(" ").length, 5, "headline clamped to 5 words");
   // never blank: a pose the character lacks becomes the speaker's own, an unknown shot the speaker's solo
@@ -200,10 +191,11 @@ test("an unattended script never references a missing prop, and its visual field
   assert.deepEqual([lines[3].layout, lines[3].stat, lines[3].sfx[0]], ["takeover", "TINGGI | KALORI SEPORSI", "stamp"]);
   assert.equal(lines[4].layout, "standard", "takeover without a stat is a normal line");
   assert.equal(lines[4].kinetic_text, "ADA BENARNYA", "an inner thought: its 2-5 word italic caption, not a stamped callout");
-  // the render's own asset check (exact scripts: only named props) finds nothing to draw
+  // the render's own asset check (exact scripts: only named props) asks for the fresh prop alone; it is ready once the
+  // render registers its uploaded PNG (assetUrls), never a repo PNG
   const props = requiredAssets(lines as never, { direction: { exact: true } as never }).props;
-  assert.deepEqual(props.map((p) => [p.name, p.ready]), [["bubur-kerupuk", true]]);
-  assert.throws(() => sanitizeScript({ lines: draft.lines.slice(0, 2) }, { fresh: [], bank: BANK }, "x"), /only 2 usable line/);
+  assert.deepEqual(props.map((p) => [p.name, p.ready]), [["jus-rendang", false]]);
+  assert.throws(() => sanitizeScript({ lines: draft.lines.slice(0, 2) }, { fresh: [] }, "x"), /only 2 usable line/);
 });
 
 // ------------------------------------------------------------------ Studio Assets: the 50 MB Free plan

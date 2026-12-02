@@ -301,8 +301,10 @@ test("Gemini's pack is used field by field; a field that breaks its platform rul
   assert.match(f, /YouTube hashtags: fewer than 3 usable/);
   assert.deepEqual(packProblems(broken.captions, { keywords: BRIEF.searchKeywords, sendTarget: BRIEF.sendTarget }), [], "the merged pack still meets every rule");
   assert.deepEqual(mergeCaptionPack(null, INPUT).captions.instagram, viralPack(INPUT).instagram, "nothing usable: the rule-based pack");
-  // the scheduler asks Gemini, and falls back to the rule-based pack when the call fails
-  const src = read("src/lib/scheduler-server.ts");
+  // the scheduler (and "Approve script & write captions") asks Gemini, and falls back to the rule-based pack when the
+  // call fails; both share src/lib/publish/gemini-captions.ts
+  const src = read("src/lib/publish/gemini-captions.ts");
+  assert.match(read("src/lib/scheduler-server.ts"), /import \{ writeCaptionPack \} from "\.\/publish\/gemini-captions";/);
   assert.match(src, /geminiJson<Record<string, unknown>>\(captionPackPrompt\(\{ \.\.\.input, lines \}\), CAPTION_PACK_SCHEMA, \{ temperature: 0\.7 \}\)/);
   assert.match(src, /return \{ captions: viralPack\(input\), log: `Captions: rule-based 4-platform pack \(Gemini failed/);
 });
@@ -420,7 +422,17 @@ test("the diff adds no Anthropic call or import, no migration and no new secret"
   assert.ok(added.length > 0, "the diff is visible");
   const ai = added.filter((l) => /@anthropic-ai|api\.anthropic\.com|ANTHROPIC_API_KEY|claude-(opus|sonnet|haiku|fable)|from ["'][^"']*agents\//i.test(l));
   assert.deepEqual(ai, [], "no Anthropic in the added code");
-  const secrets = added.filter((l) => /process\.env\.|secrets\.[A-Z_]+/.test(l));
+  // the Affiliate feature flag (src/lib/flags.ts) is the one allowed new variable: a non-secret on / off switch
+  const FLAGS = /process\.env\.(NEXT_PUBLIC_ENABLE_AFFILIATE|ENABLE_AFFILIATE)\b/g;
+  const secrets = added.filter((l) => /process\.env\.|secrets\.[A-Z_]+/.test(l.replace(FLAGS, "")));
   assert.deepEqual(secrets, [], "no new environment variable or secret");
-  assert.ok(!git(["diff", "--name-only", base!, "--", "package-lock.json"]).stdout.trim(), "no new dependency");
+  // dependencies may be removed (Cleanup PR A dropped the Anthropic SDK), never added
+  const deps = (pkg: string) => {
+    const j = JSON.parse(pkg) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    return Object.keys({ ...j.dependencies, ...j.devDependencies });
+  };
+  for (const file of ["package.json", "video/package.json"]) {
+    const before = new Set(deps(git(["show", `${base}:${file}`]).stdout));
+    assert.deepEqual(deps(read(file)).filter((d) => !before.has(d)), [], `no new dependency in ${file}`);
+  }
 });

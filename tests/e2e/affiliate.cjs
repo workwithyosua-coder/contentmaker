@@ -13,6 +13,19 @@ const OUT = process.env.OUT || path.join(__dirname, 'output');
 fs.mkdirSync(OUT, { recursive: true });
 const sql = postgres(process.env.DATABASE_URL, { onnotice: () => {} });
 
+/**
+ * Waits until `loc` is the focused element (polls every 25 ms, up to `timeout`). Focus moves land a frame late (autoFocus
+ * on mount, requestAnimationFrame after Escape), so a single read right after a key press is a race.
+ */
+async function waitFocused(loc, timeout = 5000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if ((await loc.count()) === 1 && (await loc.evaluate((el) => el === document.activeElement))) return true;
+    await new Promise((res) => setTimeout(res, 25));
+  }
+  return false;
+}
+
 const results = [];
 const check = (name, ok, detail = '') => {
   results.push({ name, ok });
@@ -80,9 +93,9 @@ async function audit(page, label, scope) {
     // Add product: opens, Escape cancels (focus back on the toggle), reopens
     const add = page.locator('[data-add-product]');
     await add.click();
-    check(`${vp.name}: Add product opens (aria-expanded)`, (await add.getAttribute('aria-expanded')) === 'true' && (await page.getByLabel('Product name').evaluate((el) => el === document.activeElement)));
+    check(`${vp.name}: Add product opens (aria-expanded)`, (await add.getAttribute('aria-expanded')) === 'true' && (await waitFocused(page.getByLabel('Product name'))));
     await page.keyboard.press('Escape');
-    check(`${vp.name}: Escape cancels the form, focus returns to Add product`, (await page.locator('[data-product-form="new"]').count()) === 0 && (await add.evaluate((el) => el === document.activeElement)));
+    check(`${vp.name}: Escape cancels the form, focus returns to Add product`, (await waitFocused(add)) && (await page.locator('[data-product-form="new"]').count()) === 0);
     await add.click();
     // every field has a visible label
     for (const l of ['Product name', 'Category', 'Problem angle', 'Price (IDR)', 'Commission (%)', 'TikTok Shop URL', 'Shopee URL']) check(`${vp.name}: labelled "${l}"`, (await page.getByLabel(l, { exact: true }).count()) === 1);
@@ -132,8 +145,10 @@ async function audit(page, label, scope) {
 
     // Edit: Escape cancels (focus back on Edit), then a real edit
     await row.locator('[data-product-edit]').click();
+    // the form takes focus on mount (its Escape handler lives on the form): wait for it before pressing Escape
+    await waitFocused(row.getByLabel('Product name', { exact: true }));
     await page.keyboard.press('Escape');
-    check(`${vp.name}: Escape cancels Edit, focus returns to Edit`, (await row.locator('[data-product-edit]').evaluate((el) => el === document.activeElement)));
+    check(`${vp.name}: Escape cancels Edit, focus returns to Edit`, await waitFocused(row.locator('[data-product-edit]')));
     await row.locator('[data-product-edit]').click();
     await row.getByLabel('Price (IDR)').fill(first ? '79000' : '239000');
     await row.getByRole('button', { name: 'Save product' }).click();
@@ -162,9 +177,11 @@ async function audit(page, label, scope) {
     const tmp = page.locator('[data-product]:has-text("Produk sementara")');
     await tmp.waitFor({ timeout: 15000 });
     await tmp.locator('[data-product-delete]').click();
-    check(`${vp.name}: Delete asks first`, (await tmp.locator('[data-product-confirm-delete]').isVisible()));
+    // Escape is handled by the confirm group: wait for its autoFocus (Confirm delete) to land before pressing it
+    check(`${vp.name}: Delete asks first`, (await tmp.locator('[data-product-confirm-delete]').isVisible()) && (await waitFocused(tmp.locator('[data-product-confirm-delete]'))));
     await page.keyboard.press('Escape');
-    check(`${vp.name}: Escape keeps the product`, (await tmp.locator('[data-product-delete]').evaluate((el) => el === document.activeElement)));
+    // focus returns to Delete on the next frame (requestAnimationFrame): wait for it, and for the confirm to close
+    check(`${vp.name}: Escape keeps the product`, (await waitFocused(tmp.locator('[data-product-delete]'))) && (await tmp.locator('[data-product-confirm-delete]').count()) === 0 && (await tmp.count()) === 1);
     await tmp.locator('[data-product-delete]').click();
     await tmp.locator('[data-product-confirm-delete]').click();
     await tmp.waitFor({ state: 'detached', timeout: 15000 });
