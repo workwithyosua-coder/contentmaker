@@ -1,5 +1,5 @@
-// Voice providers (Gemini TTS free default, ElevenLabs), pose-driven acting direction, the Own-Voice model slots and
-// cached-audio protection. Pure code: no database, no network, no AI. Run: npm run test:unit
+// Voice providers (Gemini TTS free default, Own Voice; a legacy ElevenLabs row reads back as Gemini TTS), pose-driven
+// acting direction, the Own-Voice model slots and cached-audio protection. Pure code: no database, no network, no AI. Run: npm run test:unit
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -62,15 +62,20 @@ test("Gemini gets the line exactly as written (no script rewriting) as its text,
 test("provider routing: Gemini TTS is the free default; a missing key is a clear message, never a crash", () => {
   assert.equal(DEFAULT_PROVIDER, "gemini_tts");
   assert.equal(asProvider(undefined), "gemini_tts");
-  assert.equal(asProvider("elevenlabs"), "elevenlabs");
-  assert.deepEqual([...SELECTABLE_PROVIDERS], ["gemini_tts", "elevenlabs", "gemini_tts_rvc"]);
-  const env = { geminiKey: false, elevenLabsKey: false, elevenLabsVoices: false };
+  assert.deepEqual([...SELECTABLE_PROVIDERS], ["gemini_tts", "gemini_tts_rvc"], "Gemini TTS and Own Voice; Edge TTS is a fallback only");
+  const env = { geminiKey: false };
   assert.deepEqual(routeVoice("gemini_tts", env), { ok: false, message: "GEMINI_API_KEY is not set in environment variables." });
-  assert.deepEqual(routeVoice("gemini_tts", { ...env, geminiKey: true }), { ok: true, engine: "gemini" });
-  assert.equal(routeVoice("elevenlabs", env).ok, false);
-  assert.match((routeVoice("elevenlabs", { ...env, elevenLabsKey: true }) as { message: string }).message, /Clone Uco's and Ocu's voices/);
-  assert.deepEqual(routeVoice("elevenlabs", { geminiKey: false, elevenLabsKey: true, elevenLabsVoices: true }), { ok: true, engine: "elevenlabs" });
-  assert.equal(routeVoice("gemini_tts_rvc", { geminiKey: true, elevenLabsKey: true, elevenLabsVoices: true }).ok, false, "no models: blocked");
+  assert.deepEqual(routeVoice("gemini_tts", { geminiKey: true }), { ok: true, engine: "gemini" });
+  assert.equal(routeVoice("gemini_tts_rvc", { geminiKey: true }).ok, false, "no models: blocked");
+  assert.deepEqual(routeVoice("gemini_tts_rvc", { geminiKey: true, rvcModels: { uco: true, ocu: true } }), { ok: true, engine: "gemini", rvc: true });
+});
+
+test("legacy coercion: a stored elevenlabs (or any unknown) provider reads back as Gemini TTS and routes to Gemini", () => {
+  for (const legacy of ["elevenlabs", "ElevenLabs", "edge_tts", "", null, "anything"]) assert.equal(asProvider(legacy), "gemini_tts", String(legacy));
+  assert.equal(asProvider("gemini_tts_rvc"), "gemini_tts_rvc");
+  // a legacy row never crashes the booth: it voices with Gemini, and never asks for an ElevenLabs key or clone
+  assert.deepEqual(routeVoice("elevenlabs" as never, { geminiKey: true }), { ok: true, engine: "gemini" });
+  assert.deepEqual(routeVoice("elevenlabs" as never, { geminiKey: false }), { ok: false, message: "GEMINI_API_KEY is not set in environment variables." });
 });
 
 test("Gemini's 16-bit PCM becomes a playable WAV with the right header and length", () => {

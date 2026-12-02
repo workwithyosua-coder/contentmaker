@@ -29,7 +29,7 @@ export type ManifestSource = {
  */
 export function renderManifest(src: ManifestSource, assetUrls: AssetUrls, tunables: Tunables = DEFAULT_TUNABLES) {
   const recorded = new Set(src.takes.map((t) => t.line_index));
-  // where each take came from ("ai" = ElevenLabs, "ai_gemini", "ai_edge", "upload", "booth"…): only "ai" is sped up
+  // where each take came from ("ai" = a legacy cloned-voice take, "ai_gemini", "ai_edge", "upload", "booth"…): only "ai" is sped up
   const sourceOf = new Map(src.takes.map((t) => [t.line_index, takeSource(t.source, t.ai_prompt)]));
   const lines = Array.isArray(src.script.lines) ? (src.script.lines as Record<string, unknown>[]) : [];
   return {

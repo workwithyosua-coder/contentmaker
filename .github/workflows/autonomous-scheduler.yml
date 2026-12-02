@@ -1,4 +1,4 @@
-# Autonomous scheduler: makes and posts the episodes the Schedule page queued, with no Anthropic calls.
+# Autonomous scheduler: makes and posts the episodes the Schedule page queued (Gemini writes; no other AI provider).
 #   1. plan:    refills 3 days of slots, gives open slots Gemini topic seeds, claims the slots due now
 #               (only when the schedule has Auto-execute on; "Run slot now" in the app claims one slot by id)
 #   2. produce: per slot: Gemini script (Uco & Ocu Show Bible) → 2-3 fresh props (Gemini image model, cut out with
@@ -117,7 +117,7 @@ jobs:
           ~/.venv-edge/bin/pip install --quiet -r worker/edge/requirements.txt
 
       # script (Gemini, Show Bible), fresh props (Gemini image model in the app → Pillow cut-out here), voices (Own Voice: Edge TTS base takes; Gemini TTS: Gemini, Edge TTS after a 429) and the
-      # render job; outputs episode_id, job_id and voice
+      # render job; outputs episode_id, job_id, voice (rvc | none) and voice_provider (gemini_tts | gemini_tts_rvc)
       - name: Script and voices
         id: prep
         working-directory: video
@@ -130,8 +130,10 @@ jobs:
           key: remotion-browser-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       # ---- Own Voice: RVC v2 on CPU (same cached environment as the render worker) -----------------------------
+      # gated on the episode's voice_provider: a gemini_tts slot (the default) skips the RVC virtualenv, its pip
+      # install and the HuBERT / RMVPE checkpoint downloads; gemini_tts_rvc runs them only when a take needs converting
       - name: Cache the RVC environment
-        if: steps.prep.outputs.voice == 'rvc'
+        if: steps.prep.outputs.voice_provider == 'gemini_tts_rvc' && steps.prep.outputs.voice == 'rvc'
         id: rvc-cache
         uses: actions/cache@v4
         with:
@@ -139,7 +141,7 @@ jobs:
           key: rvc-venv-${{ runner.os }}-py310-${{ hashFiles('worker/rvc/requirements.txt') }}
 
       - name: Install RVC
-        if: steps.prep.outputs.voice == 'rvc' && steps.rvc-cache.outputs.cache-hit != 'true'
+        if: steps.prep.outputs.voice_provider == 'gemini_tts_rvc' && steps.prep.outputs.voice == 'rvc' && steps.rvc-cache.outputs.cache-hit != 'true'
         run: |
           python -m venv ~/.venv-rvc
           ~/.venv-rvc/bin/pip install --quiet --upgrade "pip<24.1"
@@ -147,7 +149,7 @@ jobs:
           ~/.venv-rvc/bin/python -c "import os, rvc_python; from rvc_python.download_model import download_rvc_models; download_rvc_models(os.path.dirname(rvc_python.__file__))"
 
       - name: Convert Own Voice lines (RVC)
-        if: steps.prep.outputs.voice == 'rvc'
+        if: steps.prep.outputs.voice_provider == 'gemini_tts_rvc' && steps.prep.outputs.voice == 'rvc'
         working-directory: video
         env:
           JOB_ID: ${{ steps.prep.outputs.job_id }}

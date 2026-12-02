@@ -116,8 +116,8 @@ test("no other sound source fires per beat: the only <Audio> tags in the video a
   const walk = (d: string) => fs.readdirSync(path.join(ROOT, d), { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : /\.tsx$/.test(e.name) && files.push(`${d}/${e.name}`)));
   walk("video/src");
   const withAudio = files.filter((f) => /<Audio\b/.test(read(f))).sort();
-  // Episode / Comic / Lipstick are the older styles; Koran Kinetik is CueShared (voices) + Compositing (cues, music)
-  assert.deepEqual(withAudio, ["video/src/Episode.tsx", "video/src/cast/CueShared.tsx", "video/src/comic/ComicEpisode.tsx", "video/src/lipstick/LipstickEffect.tsx", "video/src/shared/Compositing.tsx"]);
+  // Koran Kinetik, the one renderer: CueShared (voices) + Compositing (cues, music)
+  assert.deepEqual(withAudio, ["video/src/cast/CueShared.tsx", "video/src/shared/Compositing.tsx"]);
   assert.match(read("video/src/koran/KoranKinetik.tsx"), /<SfxCues cues=\{sfxCuesFor\(beats\)\} \/>/);
   assert.doesNotMatch(read("video/render.mts"), /amix|amerge|"-map"/, "no ffmpeg mix adds anything after Remotion");
 });
@@ -200,7 +200,7 @@ test("callout stamp and explainer card never overlap: ≥ 24 px clear at the sta
     if (c.kineticBox && c.cardBox) assert.ok(cardCeiling(c.cardBox.y, c.cardBox.x, c.cardBox.w) - stampFloor(t, c.kineticBox, align, tilted) >= STAMP_CARD_GAP, `${t} ${align} prop=${hasProp}`);
     if (c.propBox && c.cardBox) assert.ok(c.propBox.y >= c.cardBox.y + c.cardBox.h, "the prop sits under the card");
   }
-  assert.match(read("video/src/shared/Director.tsx"), /const c = stackColumn\(\{ kinetic, align: kineticAlign, tilted: skin\.prop === "paper"/);
+  assert.match(read("video/src/shared/Director.tsx"), /const c = stackColumn\(\{ kinetic, align: kineticAlign, tilted: true,/);
 });
 
 test("a thought bubble shows only its own prop: never the previous line's (Ocu's coffee in Uco's thought), else its caption", () => {

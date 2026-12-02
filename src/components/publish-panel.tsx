@@ -3,6 +3,7 @@
 import { useActionState, useId, useRef, useState, useTransition } from "react";
 import type { StepResult } from "@/app/create/actions";
 import { Status } from "@/components/episode-ui";
+import { useNow } from "@/components/use-now";
 import { CAPTION_LIMITS, REQUIRED, captionProblems, type CaptionProblem } from "@/lib/publish/manualCaptions";
 
 type Platform = "youtube" | "tiktok" | "instagram" | "facebook";
@@ -433,7 +434,9 @@ function SharedCaption({ selected, onApply }: { selected: Platform[]; onApply: (
 }
 
 function PubStatus({ pub }: { pub: Pub }) {
-  const scheduled = pub.status === "queued" && new Date(pub.run_after).getTime() > Date.now() + 30_000;
+  // null on the server and during hydration: the label reads "Queued" until the browser's clock is known
+  const now = useNow(30_000);
+  const scheduled = pub.status === "queued" && now !== null && new Date(pub.run_after).getTime() > now + 30_000;
   const label: Record<string, string> = { queued: "Queued", uploading: "Uploading…", processing: "Processing…", published: "Published", failed: "Failed" };
   const color = pub.status === "published" ? "var(--win)" : pub.status === "failed" ? "var(--bad)" : undefined;
   return (

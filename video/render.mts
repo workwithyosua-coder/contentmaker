@@ -1,6 +1,6 @@
 // Renders one Uco & Ocu episode to MP4 and uploads it to the app.
 //
-//   RENDER_TOKEN=... npx tsx render.mts <episodeId> [--base https://contentmaker-lime.vercel.app] [--no-upload] [--reuse] [--prep] [--no-tighten] [--style classic|uco-ocu-2d-comic]
+//   RENDER_TOKEN=... npx tsx render.mts <episodeId> [--base https://contentmaker-lime.vercel.app] [--no-upload] [--reuse] [--prep] [--no-tighten] [--style editorial-paper-cutout|tactical-vector-hud]
 //
 // Steps: fetch the script from the app → download each line's selected take → trim silence and even out
 // loudness (ffmpeg) → measure loudness per frame for the mouth movement → render with Remotion → upload.
@@ -11,7 +11,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
-import { COMPOSITION_FOR, styleById } from "./src/styles/registry.ts";
+import { KORAN_COMPOSITION, styleById, themeFor } from "./src/styles/registry.ts";
 import { cpSync } from "node:fs";
 import { writeAssetManifest } from "../scripts/asset-manifest.mts";
 import { FPS, cueTotalFrames, type AssetUrls, type EpisodeProps, type ManifestLine } from "./src/types.ts";
@@ -24,6 +24,13 @@ import { cutAt, speechTailOf } from "./audio-tail.mts";
 import { tailSummary } from "./src/voicedTail.ts";
 import { renderProgress } from "../src/lib/slotProgress.ts";
 import { slotReporter } from "./slot-progress.mts";
+
+/** An HTTP error with its status (declared before the top-level code that throws and checks it). */
+class HttpError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+  }
+}
 
 const args = process.argv.slice(2);
 const episodeId = args.find((a) => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--base");
@@ -158,7 +165,8 @@ if (direction.bgm) {
 // (gentle onset with a 0.05 s pad, pauses inside a line capped at 0.18 s, 15 / 35 ms fades on every clip).
 // Two passes: running loudnorm in the same chain as areverse can stall ffmpeg on some browser recordings.
 const TIGHTEN = !args.includes("--no-tighten");
-// Pace: ElevenLabs voices are sped up a little, pitch kept (Uco ×1.12, Ocu ×1.05); recorded voices, Gemini TTS and
+// Pace: legacy cloned-voice takes (source "ai" without a Gemini / Edge / RVC mark, cached from before that provider was
+// removed) keep the slight speed-up they were made with, pitch kept (Uco ×1.12, Ocu ×1.05); recorded voices, Gemini TTS and
 // Edge TTS play at their natural pace (energy, not speed) (--speed-up applies the same to every take, --no-speed-up to none).
 const AI_SPEED: Record<string, number> = { uco: 1.12, ocu: 1.05 };
 const speedFor = (speaker: string, source: string | null | undefined) =>
@@ -261,11 +269,14 @@ log("bundling…");
 progress(13, "Getting the animation ready");
 const serveUrl = await bundle({ entryPoint: path.join(here, "src/index.ts"), publicDir: pub });
 const browserExecutable = process.env.CHROME_PATH ?? (existsSync("/opt/pw-browsers") ? findChrome() : null);
-// --style <id> overrides the episode's setting (ids in src/styles/registry.ts)
+// one composition (Koran Kinetik); the style picks its theme: newsprint, or Diagram Taktis' dark grid. --style <id>
+// overrides the episode's setting; a legacy style (Classic, the 2D comic) renders as Koran Kinetik.
 const style = styleById(args.includes("--style") ? args[args.indexOf("--style") + 1] : manifest.videoStyle);
-const compositionId = COMPOSITION_FOR[style.id];
-log(`style: ${style.label} (${compositionId})`);
-const composition = await selectComposition({ serveUrl, id: compositionId, inputProps: props, browserExecutable });
+const theme = themeFor(style.id);
+const compositionId = KORAN_COMPOSITION;
+log(`style: ${style.label} (${compositionId}, ${theme} theme)`);
+const renderProps = { ...props, theme };
+const composition = await selectComposition({ serveUrl, id: compositionId, inputProps: renderProps, browserExecutable });
 const out = path.join(work, `episode-v${manifest.version}.mp4`);
 log(`rendering ${composition.durationInFrames} frames at ${composition.width}x${composition.height}…`);
 let last = -1;
@@ -278,12 +289,15 @@ if (!(args.includes("--reuse") && existsSync(out))) await renderMedia({
   crf: 23,
   audioBitrate: "192k",
   outputLocation: out,
-  inputProps: props,
+  inputProps: renderProps,
   browserExecutable,
   concurrency: Number(process.env.CONCURRENCY) || null,
   onProgress: ({ progress: done }) => {
     const pct = Math.floor(done * 10) * 10;
-    if (pct !== last) log(`  ${pct}%`), (last = pct);
+    if (pct !== last) {
+      log(`  ${pct}%`);
+      last = pct;
+    }
     progress(15 + done * 77, "Rendering frames");
     // a scheduled slot's card: Remotion's real progress mapped into 75-95 % (throttled: 4 s or 5 points)
     const r = renderProgress(done);
@@ -331,11 +345,6 @@ if (upload) {
   }
 }
 
-class HttpError extends Error {
-  constructor(message: string, public status: number) {
-    super(message);
-  }
-}
 /** Worth another try: no answer at all, a timeout, a 5xx, 408 or 429. A 4xx (a refused upload, a bad request) is final. */
 const retryable = (err: unknown) => !(err instanceof HttpError) || err.status >= 500 || err.status === 408 || err.status === 429;
 

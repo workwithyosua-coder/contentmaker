@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "./db";
-import type { ConceptOutline, Script } from "./agents/writers-room";
+import type { ConceptOutline, Script } from "./script-types";
 
 export type EpisodeRow = { id: string; title: string | null; status: string; created_at: Date; direction: string | null };
 

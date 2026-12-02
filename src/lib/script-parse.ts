@@ -1,5 +1,5 @@
-// Pure, deterministic script parsing (no AI, no server-only imports): shared by the Claude-assisted import
-// (script-import.ts) and the no-AI custom script studio (custom-script.ts).
+// Pure, deterministic script parsing (no AI, no server-only imports): the beats, expressions and paste parser shared
+// by the in-place line editor (script-import.ts) and the no-AI Manual / Exact Import.
 
 export const BEATS = ["hook", "counter", "escalation", "insight", "concession", "button"] as const;
 export const EXPRESSIONS = [

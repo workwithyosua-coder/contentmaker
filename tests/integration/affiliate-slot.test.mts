@@ -1,10 +1,11 @@
 // The real scriptSlot on an Affiliate Debate slot, against Postgres with migration 022 applied and Gemini faked at
 // fetch(): (1) an empty product bank runs the slot as a regular Comedy Debate and logs why; (2) with products, the
 // least recently used active one is sold, the episode gets its pinned comment and hand-off note, the product is marked
-// used; (3) a draft that pitches on line 1 is regenerated once. Run:
+// used; (3) a draft that pitches on line 1 is regenerated once; (4) with the Affiliate flag off, a queued Affiliate slot
+// runs as a Comedy Debate even with products in the bank. The flag is on for (1)-(3) (ENABLE_AFFILIATE). Run:
 //   DATABASE_URL=… tsx --conditions=react-server --tsconfig tsconfig.json tests/integration/affiliate-slot.test.mts
 import assert from "node:assert/strict";
-Object.assign(process.env, { GEMINI_API_KEY: "test", GEMINI_API_BASE: "http://gemini.test" });
+Object.assign(process.env, { GEMINI_API_KEY: "test", GEMINI_API_BASE: "http://gemini.test", ENABLE_AFFILIATE: "true" });
 
 const prompts: string[] = [];
 let pitchFirst = false;
@@ -164,7 +165,22 @@ const l3 = (await sql`SELECT lines FROM scripts WHERE project_id = ${r3.episodeI
 assert.doesNotMatch(l3[0].text, /keranjang|89 ribu|FreshBox/i, "the repaired script opens on the problem");
 console.log("(3) pitch repaired →", r3.qa.join(" | "));
 
-await sql`DELETE FROM content_projects WHERE id IN (${r1.episodeId}, ${r2.episodeId}, ${r3.episodeId})`;
+// (4) the flag off: products in the bank, yet the slot runs (and is saved) as a Comedy Debate, and no product is used
+delete process.env.ENABLE_AFFILIATE;
+const usedBefore = (await sql`SELECT times_used FROM affiliate_products WHERE id = ${lru.id}`)[0].times_used;
+prompts.length = 0;
+const s4 = await slotAt(40);
+await sql`UPDATE episode_queue SET topic_seed = 'kopi mahal tiap hari' WHERE id = ${s4}`;
+const r4 = await scriptSlot(s4);
+process.env.ENABLE_AFFILIATE = "true";
+assert.ok(r4.qa.includes("Affiliate is switched off: ran as a regular Comedy Debate."), r4.qa.join(" | "));
+assert.equal((await sql`SELECT format FROM episode_queue WHERE id = ${s4}`)[0].format, "comedy_debate");
+assert.ok(!prompts.some((p) => /PRODUK AFFILIATE/.test(p)), "no product block");
+assert.equal((await sql`SELECT affiliate_product_id FROM content_projects WHERE id = ${r4.episodeId}`)[0].affiliate_product_id, null);
+assert.equal((await sql`SELECT times_used FROM affiliate_products WHERE id = ${lru.id}`)[0].times_used, usedBefore, "no product marked used");
+console.log("(4) flag off →", r4.qa.join(" | "));
+
+await sql`DELETE FROM content_projects WHERE id IN (${r1.episodeId}, ${r2.episodeId}, ${r3.episodeId}, ${r4.episodeId})`;
 await sql`DELETE FROM content_schedules WHERE id = ${sc.id}`;
 await sql`DELETE FROM affiliate_products`;
 await sql.end();

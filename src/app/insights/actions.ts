@@ -16,8 +16,8 @@ import {
 import { TUNABLE_KEYS, type Tunables } from "@/lib/insights/tunables";
 
 // The Showrunner Playbook's server actions: the Director's Review on an episode page, and the four sections of
-// /insights. Every page that calls these is behind the owner password (src/proxy.ts). No Anthropic call anywhere:
-// rules are distilled with Gemini (insights/server.ts).
+// /insights. Every page that calls these is behind the owner password (src/proxy.ts). Rules are distilled with
+// Gemini (insights/server.ts).
 
 export type ActionResult = { ok: true; message: string } | { ok: false; message: string };
 const fail = (e: unknown): { ok: false; message: string } => ({ ok: false, message: e instanceof Error ? e.message : String(e) });

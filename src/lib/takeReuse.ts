@@ -1,6 +1,6 @@
 // Re-using recorded / AI takes across script versions. A new version whose line is word for word the same as a line
 // of the previous version (same speaker, same Indonesian text) keeps that line's selected take, so re-pasting a
-// script to change its cues, poses or props never needs the line voiced again (and never calls ElevenLabs).
+// script to change its cues, poses or props never needs the line voiced again.
 // Pure: no database, no network, no AI.
 
 export type TakeLine = { speaker: string; text: string };

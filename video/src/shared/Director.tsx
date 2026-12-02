@@ -2,11 +2,11 @@ import React from "react";
 import { AbsoluteFill, Easing, interpolate } from "remotion";
 import type { Beat } from "../beats";
 import { CastPuppet, SpeedLines } from "../cast/CastPuppet";
-import { OCU_FINGERTIP, type CastVariant } from "../cast/CastSvg";
+import { OCU_FINGERTIP } from "../cast/CastSvg";
 import { CastFigure, HEAVY } from "../cast/CueShared";
 import type { EpisodeLine } from "../types";
 import { UcoOcuWordmark, WORDMARK_ASPECT } from "../brand/UcoOcuWordmark";
-import { PropStage, propLabel, type Box, type PropSkin } from "./PropStage";
+import { PropStage, propLabel, type Box } from "./PropStage";
 import type { MouthStage } from "./motion";
 import { CTA_FACE, CTA_H, FRAME_BOTTOM, PAIR_H, SOLO_H, STAGE_BOTTOM, STAGE_TOP, cameoFigure, closeupFrameH, fitFrameH, headFracFor, INSPECT_FACE_X, INSPECT_PAIR_X, lensOnCanvas, type HeadFrac } from "./castLayout";
 import { CUT_FRAMES, inverseCamera, blinkAt, ctaTapFrame, chatterStage, entranceAt, lensHover, lensPropBox, SOLO_LENS_PROP, levelAt, mouthStage, stackColumn, takeoverTimeline, TAKEOVER_HERO } from "./motion";
@@ -30,19 +30,15 @@ import { EvidenceStage, ExplainerCard, KineticText, PngPropStage, ThoughtBubble,
 // Faces always end above y 1100 (above TikTok's caption area; subtitles sit far lower, y 1480..1620); the stage stays
 // in x 60..940, y 274..1080.
 
+/** A Koran Kinetik theme's colours for the stage (the newsprint, or the Diagram Taktis dark grid). */
 export type DirectorSkin = {
-  variant: CastVariant;
-  prop: PropSkin;
-  /** backdrop washes behind solo / close-up shots */
-  wash: { uco: string; ocu: string; kind: "flat" | "glow" };
+  /** flat backdrop washes behind solo / close-up shots */
+  wash: { uco: string; ocu: string };
   fxColor: string;
-  rim: { uco: string | null; ocu: string | null };
   /** how much the listener is darkened in a two-shot (0..1) */
   dimListener: number;
   /** CTA arrow (to TikTok's + Follow) and the target ring */
   arrow: { color: string; outline: string; ring: string };
-  /** extra graphics per figure in two-shots (e.g. HUD brackets and voice meters), drawn on the full canvas */
-  figureExtras?: (f: { who: "uco" | "ocu"; head: HeadOnScreen; on: boolean; level: number; frame: number }) => React.ReactNode;
 };
 
 /** Where a figure's head ended up on the canvas (px). */
@@ -117,7 +113,7 @@ export function DirectorStage({
 
   /** Stacks kinetic text, card and prop top-down in one column (thought lines put the prop in a bubble instead). */
   const stack = (col: { x: number; w: number }, top: number, bottom: number, propMinH = 300) => {
-    const c = stackColumn({ kinetic, align: kineticAlign, tilted: skin.prop === "paper", thought: beat.thought, overlay: Boolean(beat.overlay), hasProp }, col, top, bottom, propMinH);
+    const c = stackColumn({ kinetic, align: kineticAlign, tilted: true, thought: beat.thought, overlay: Boolean(beat.overlay), hasProp }, col, top, bottom, propMinH);
     kineticBox = c.kineticBox;
     cardBox = c.cardBox;
     propBox = c.propBox;
@@ -220,27 +216,25 @@ export function DirectorStage({
   // the prop itself (illustrated PNG first, then the scene image or the coded prop), in a stage box
   const propNode = (box: Box, inBubble = false) =>
     beat.propImage && !beat.sceneImageUrl ? (
-      <PngPropStage name={beat.propImage} box={box} skin={skin.prop} callouts={inBubble || closeInset ? [] : beat.callouts} labels={labelMode} frame={frame} reduced={reduced} tilt={skin.prop === "paper" && !inBubble ? 3 : 0} delay={inBubble ? 10 : beat.propEntry} />
+      <PngPropStage name={beat.propImage} box={box} callouts={inBubble || closeInset ? [] : beat.callouts} labels={labelMode} frame={frame} reduced={reduced} tilt={!inBubble ? 3 : 0} delay={inBubble ? 10 : beat.propEntry} />
     ) : (
-      <PropStage box={box} skin={skin.prop} tag={beat.propTag} label={label} sceneImageUrl={beat.sceneImageUrl} frame={frame} reduced={reduced} tilt={skin.prop === "paper" && !inBubble ? 3 : 0} delay={inBubble ? 10 : beat.propEntry} />
+      <PropStage box={box} tag={beat.propTag} label={label} sceneImageUrl={beat.sceneImageUrl} frame={frame} reduced={reduced} tilt={!inBubble ? 3 : 0} delay={inBubble ? 10 : beat.propEntry} />
     );
   const thinker = beat.thought ? speaker : null;
   const ctaMark = cta ? Math.min(820, 150 * WORDMARK_ASPECT) : 0;
 
   return (
     <AbsoluteFill>
-      {washFor && <Wash color={skin.wash[washFor]} kind={skin.wash.kind} cx={placed[0].head.cx} cy={placed[0].head.top + placed[0].head.height / 2} />}
+      {washFor && <Wash color={skin.wash[washFor]} />}
       {/* speed lines: background layer, behind the cast and every prop, card and label */}
       {energetic && <SpeedLines cx={speaker.head.cx} cy={speaker.head.top + speaker.head.height * 0.45} r={speaker.head.height * 0.62} color={skin.fxColor} frame={g} reduced={reduced} />}
       {/* thought-bubble mode: everything behind the thinker dims */}
-      {beat.thought && <AbsoluteFill style={{ backgroundColor: skin.prop === "paper" ? "rgba(20,22,25,0.55)" : "rgba(2,6,23,0.6)" }} />}
+      {beat.thought && <AbsoluteFill style={{ backgroundColor: "rgba(20,22,25,0.55)" }} />}
       {placed.map((p) => (
         <React.Fragment key={p.who}>
-          {skin.figureExtras && placed.length > 1 && skin.figureExtras({ who: p.who, head: p.head, on: p.on, level: p.on ? level : 0, frame })}
           <CastFigure cx={p.cx} top={p.top} s={p.s} dim={p.on || cta ? 0 : beat.thought ? 0.6 : Math.max(skin.dimListener, LISTENER_DIM)} transform={cta && p.who === "ocu" && !reduced ? tapNudge(frame, tap) : figureTransform(p)}>
             <CastPuppet
               who={p.who}
-              variant={skin.variant}
               emotion={emotionOf(p.who)}
               mouth={p.on ? mouth : 0}
               blink={reduced ? 0 : blinkAt(`${beat.id}-${p.who}`, frame, beat.durationInFrames)}
@@ -250,24 +244,23 @@ export function DirectorStage({
               globalFrame={g}
               look={look(p.who)}
               reduced={reduced}
-              rim={p.on ? skin.rim[p.who] : null}
               fx={p.on ? "sweat" : "none"}
             />
           </CastFigure>
         </React.Fragment>
       ))}
       {/* the visual stage, in front of the cast */}
-      {cardBox && beat.overlay && <ExplainerCard kind={beat.overlay.kind} title={beat.overlay.title} graphic={beat.overlay.graphic} box={cardBox} skin={skin.prop} frame={frame - beat.speechStart} reduced={reduced} duration={beat.durationInFrames - beat.speechStart} />}
+      {cardBox && beat.overlay && <ExplainerCard kind={beat.overlay.kind} title={beat.overlay.title} graphic={beat.overlay.graphic} box={cardBox} frame={frame - beat.speechStart} reduced={reduced} duration={beat.durationInFrames - beat.speechStart} />}
       {propBox && propNode(propBox)}
       {bubbleBox && thinker && (
-        <ThoughtBubble box={bubbleBox} toward={{ x: thinker.head.cx + (bubbleBox.x > thinker.head.cx ? 1 : -1) * thinker.head.height * 0.3, y: thinker.head.top + thinker.head.height * 0.1 }} skin={skin.prop} frame={frame} reduced={reduced} caption={beat.thoughtCaption}>
+        <ThoughtBubble box={bubbleBox} toward={{ x: thinker.head.cx + (bubbleBox.x > thinker.head.cx ? 1 : -1) * thinker.head.height * 0.3, y: thinker.head.top + thinker.head.height * 0.1 }} frame={frame} reduced={reduced} caption={beat.thoughtCaption}>
           {/* only the thought's own prop (never a text label standing in for one); else the bubble's caption */}
           {beat.propImage || beat.sceneImageUrl || beat.propTag !== "none" ? <div style={{ position: "relative", width: "100%", height: "100%" }}>{propNode({ x: 0, y: 0, w: (bubbleBox as Box).w * 0.62, h: (bubbleBox as Box).h * 0.6 }, true)}</div> : undefined}
         </ThoughtBubble>
       )}
       {kineticBox && kinetic && !cta && (
         <Uncamera camera={camera}>
-          <KineticText text={kinetic} box={kineticBox} skin={skin.prop} frame={frame} reduced={reduced} align={kineticAlign} at={kineticAt(beat)} />
+          <KineticText text={kinetic} box={kineticBox} frame={frame} reduced={reduced} align={kineticAlign} at={kineticAt(beat)} />
         </Uncamera>
       )}
       {cta && (
@@ -280,15 +273,15 @@ export function DirectorStage({
             <KineticText
               text={kinetic}
               box={{ x: 60, y: STAGE_TOP + ctaMark / WORDMARK_ASPECT + 10, w: FOLLOW_PILL.x - 60 - 24, h: FOLLOW_PILL.y + FOLLOW_PILL.h - (STAGE_TOP + ctaMark / WORDMARK_ASPECT + 10) }}
-              skin={skin.prop}
+             
               frame={frame}
               reduced={reduced}
               align="left"
             />
           )}
-          <FollowPill skin={skin.prop} frame={frame} reduced={reduced} tap={tap} />
+          <FollowPill frame={frame} reduced={reduced} tap={tap} />
           {arrowFrom && <CtaArrow from={arrowFrom} color={skin.arrow.color} outline={skin.arrow.outline} frame={frame} reduced={reduced} tap={tap} />}
-          <FollowHandle skin={skin.prop} frame={frame} reduced={reduced} tap={tap} />
+          <FollowHandle frame={frame} reduced={reduced} tap={tap} />
         </>
       )}
       {beat.angry && <AngryVignette />}
@@ -318,20 +311,19 @@ const YELLOW = "#FFE600";
  * The in-video FOLLOW + button (upper-right safe zone): pops in and pulses; when the arrow taps it, it presses in,
  * flips over (squash to a line and back) and lands as FOLLOWED ✔ with a burst of yellow comic accents.
  */
-function FollowPill({ skin, frame, reduced, tap }: { skin: PropSkin; frame: number; reduced: boolean; tap: number }) {
+function FollowPill({ frame, reduced, tap }: { frame: number; reduced: boolean; tap: number }) {
   const pop = reduced ? 1 : interpolate(frame, [4, 12], [0.4, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.back(2)) });
   const followed = reduced || frame >= tap + 3;
   const press = reduced ? 1 : interpolate(frame, [tap - 3, tap, tap + 2], [1, 0.88, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   // the flip: squash to a line over 3 frames, swap the label, open back up over 4
   const flip = reduced ? 1 : frame < tap ? 1 : frame < tap + 3 ? interpolate(frame, [tap, tap + 3], [1, 0.05]) : interpolate(frame, [tap + 3, tap + 7], [0.05, 1], { extrapolateRight: "clamp", easing: Easing.out(Easing.back(2.2)) });
   const pulse = reduced || frame < tap + 7 ? 1 : 1 + 0.03 * Math.sin(((frame - tap) / 30) * Math.PI * 2);
-  const paper = skin === "paper";
   const { x, y, w, h } = FOLLOW_PILL;
-  const fill = followed ? (paper ? "#1F8A4C" : "#14532D") : paper ? "#D9381E" : "#0F172A";
-  const text = followed ? (paper ? "#FFFFFF" : "#86EFAC") : paper ? "#FFFFFF" : "#F59E0B";
+  const fill = followed ? "#1F8A4C" : "#D9381E";
+  const text = "#FFFFFF";
   return (
     <>
-      {!reduced && frame >= tap + 2 && <TapBurst cx={x + w / 2} cy={y + h / 2} frame={frame - tap - 2} paper={paper} />}
+      {!reduced && frame >= tap + 2 && <TapBurst cx={x + w / 2} cy={y + h / 2} frame={frame - tap - 2} />}
       <div
         style={{
           position: "absolute",
@@ -347,8 +339,8 @@ function FollowPill({ skin, frame, reduced, tap }: { skin: PropSkin; frame: numb
           padding: "0 16px 0 22px",
           borderRadius: h / 2,
           background: fill,
-          border: paper ? "6px solid #141619" : `5px solid ${followed ? "#86EFAC" : "#F59E0B"}`,
-          boxShadow: paper ? "8px 8px 0 #141619" : `0 0 24px ${followed ? "rgba(134,239,172,0.45)" : "rgba(245,158,11,0.45)"}`,
+          border: "6px solid #141619",
+          boxShadow: "8px 8px 0 #141619",
           transform: `scale(${pop * pulse * press}, ${pop * pulse * press * flip})`,
           opacity: Math.min(1, pop * 1.4),
           fontFamily: HEAVY,
@@ -370,7 +362,7 @@ function FollowPill({ skin, frame, reduced, tap }: { skin: PropSkin; frame: numb
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            background: paper ? YELLOW : followed ? "#86EFAC" : "#F59E0B",
+            background: YELLOW,
             color: "#141619",
             fontSize: followed ? 34 : 46,
             lineHeight: 1,
@@ -384,7 +376,7 @@ function FollowPill({ skin, frame, reduced, tap }: { skin: PropSkin; frame: numb
 }
 
 /** Comic accents bursting out of the button as it flips: yellow rays and three little stars, gone in ~0.5 s. */
-function TapBurst({ cx, cy, frame, paper }: { cx: number; cy: number; frame: number; paper: boolean }) {
+function TapBurst({ cx, cy, frame }: { cx: number; cy: number; frame: number }) {
   if (frame > 16) return null;
   const t = frame / 16;
   const grow = 1 - Math.pow(1 - Math.min(1, frame / 6), 3);
@@ -399,7 +391,7 @@ function TapBurst({ cx, cy, frame, paper }: { cx: number; cy: number; frame: num
           const r1 = r0 + 30 + 50 * grow * (i % 2 ? 0.6 : 1);
           const ry = 0.55; // the button is wide: an elliptical burst
           return (
-            <line key={i} x1={cx + Math.cos(a) * r0} y1={cy + Math.sin(a) * r0 * ry} x2={cx + Math.cos(a) * r1} y2={cy + Math.sin(a) * r1 * ry} stroke={YELLOW} strokeWidth={paper ? 12 : 9} strokeLinecap="round" style={paper ? { filter: `drop-shadow(3px 3px 0 ${ink})` } : undefined} />
+            <line key={i} x1={cx + Math.cos(a) * r0} y1={cy + Math.sin(a) * r0 * ry} x2={cx + Math.cos(a) * r1} y2={cy + Math.sin(a) * r1 * ry} stroke={YELLOW} strokeWidth={12} strokeLinecap="round" style={{ filter: `drop-shadow(3px 3px 0 ${ink})` }} />
           );
         })}
         {[
@@ -423,10 +415,9 @@ function TapBurst({ cx, cy, frame, paper }: { cx: number; cy: number; frame: num
 }
 
 /** The channel handle under the button, once it reads FOLLOWED ✔ (the arrow has faded out of that spot by then). */
-function FollowHandle({ skin, frame, reduced, tap }: { skin: PropSkin; frame: number; reduced: boolean; tap: number }) {
+function FollowHandle({ frame, reduced, tap }: { frame: number; reduced: boolean; tap: number }) {
   const k = reduced ? 1 : interpolate(frame, [tap + 6, tap + 12], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   if (!k) return null;
-  const paper = skin === "paper";
   return (
     <div
       style={{
@@ -440,10 +431,10 @@ function FollowHandle({ skin, frame, reduced, tap }: { skin: PropSkin; frame: nu
         fontWeight: 900,
         fontSize: 42,
         letterSpacing: 1,
-        color: paper ? "#FFFFFF" : "#F59E0B",
-        WebkitTextStroke: paper ? "8px #141619" : undefined,
+        color: "#FFFFFF",
+        WebkitTextStroke: "8px #141619",
         paintOrder: "stroke fill",
-        textShadow: paper ? "0 4px 0 #141619" : "0 0 14px rgba(245,158,11,0.5)",
+        textShadow: "0 4px 0 #141619",
       }}
     >
       @uco.ocu
@@ -510,16 +501,13 @@ function CtaArrow({ from, color, outline, frame, reduced, tap }: { from: { x: nu
   );
 }
 
-function Wash({ color, kind, cx, cy }: { color: string; kind: "flat" | "glow"; cx: number; cy: number }) {
-  if (kind === "flat") {
-    return (
-      <AbsoluteFill>
-        <AbsoluteFill style={{ backgroundColor: color, opacity: 0.55 }} />
-        <AbsoluteFill style={{ backgroundImage: "radial-gradient(rgba(20,22,25,0.12) 3px, transparent 3px)", backgroundSize: "26px 26px" }} />
-      </AbsoluteFill>
-    );
-  }
-  return <AbsoluteFill style={{ background: `radial-gradient(circle 760px at ${cx}px ${cy}px, ${color} 0%, transparent 70%)` }} />;
+function Wash({ color }: { color: string }) {
+  return (
+    <AbsoluteFill>
+      <AbsoluteFill style={{ backgroundColor: color, opacity: 0.55 }} />
+      <AbsoluteFill style={{ backgroundImage: "radial-gradient(rgba(20,22,25,0.12) 3px, transparent 3px)", backgroundSize: "26px 26px" }} />
+    </AbsoluteFill>
+  );
 }
 
 /** Angry delivery: a dark-red edge vignette (the centre, faces and text stay clear). */
@@ -543,16 +531,15 @@ function TakeoverStage({ beat, frame, g, skin, reduced, label, hasProp, mouth, l
   const cameoBounce = reduced ? 0 : -10 * Math.min(1, level);
   // the headline strip slams down with a 4 px screen shake
   const shake = reduced ? { x: 0, y: 0 } : takeoverTimeline(frame, at).shake;
-  const paper = skin.prop === "paper";
   return (
     <AbsoluteFill style={shake.x || shake.y ? { transform: `translate(${shake.x}px, ${shake.y}px)` } : undefined}>
-      <EvidenceStage hero={TAKEOVER_HERO} skin={skin.prop} frame={frame} duration={beat.durationInFrames} at={at} stat={stat} reduced={reduced}>
+      <EvidenceStage hero={TAKEOVER_HERO} frame={frame} duration={beat.durationInFrames} at={at} stat={stat} reduced={reduced}>
         {hasProp
           ? (pb) =>
               beat.propImage && !beat.sceneImageUrl ? (
-                <PngPropStage name={beat.propImage} box={pb} skin={skin.prop} callouts={beat.callouts} labels="sides" frame={frame} reduced={reduced} delay={beat.propEntry} />
+                <PngPropStage name={beat.propImage} box={pb} callouts={beat.callouts} labels="sides" frame={frame} reduced={reduced} delay={beat.propEntry} />
               ) : (
-                <PropStage box={pb} skin={skin.prop} tag={beat.propTag} label={label} sceneImageUrl={beat.sceneImageUrl} frame={frame} reduced={reduced} tilt={0} delay={beat.propEntry} />
+                <PropStage box={pb} tag={beat.propTag} label={label} sceneImageUrl={beat.sceneImageUrl} frame={frame} reduced={reduced} tilt={0} delay={beat.propEntry} />
               )
           : undefined}
       </EvidenceStage>
@@ -566,9 +553,9 @@ function TakeoverStage({ beat, frame, g, skin, reduced, label, hasProp, mouth, l
           boxSizing: "border-box",
           overflow: "hidden",
           background: skin.wash[who],
-          border: paper ? "6px solid #141619" : `3px solid ${who === "uco" ? "#F59E0B" : "#38BDF8"}`,
-          boxShadow: paper ? "8px 8px 0 #141619" : skin.rim[who] ? `0 0 16px ${skin.rim[who]}` : undefined,
-          borderRadius: paper ? 4 : 6,
+          border: "6px solid #141619",
+          boxShadow: "8px 8px 0 #141619",
+          borderRadius: 4,
           transform: `translateY(${cameoBounce}px) scale(${cameoPop})`,
           transformOrigin: who === "uco" ? "0% 100%" : "100% 100%",
         }}
@@ -576,7 +563,6 @@ function TakeoverStage({ beat, frame, g, skin, reduced, label, hasProp, mouth, l
         <CastFigure cx={left + w / 2} top={top} s={s}>
           <CastPuppet
             who={who}
-            variant={skin.variant}
             emotion={beat.emotion}
             mouth={mouth}
             blink={reduced ? 0 : blinkAt(`${beat.id}-${who}`, frame, beat.durationInFrames)}
@@ -597,7 +583,7 @@ function TakeoverStage({ beat, frame, g, skin, reduced, label, hasProp, mouth, l
           <KineticText
             text={beat.kinetic}
             box={{ x: TAKEOVER_HERO.x - 20, y: TAKEOVER_HERO.y - 66, w: TAKEOVER_HERO.w + 40, h: 120 }}
-            skin={skin.prop}
+           
             frame={frame}
             reduced={reduced}
             align="center"

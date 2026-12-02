@@ -44,7 +44,7 @@ export async function generateAiTakesAction(projectId: string, _prev: AiResult, 
       if (errors.length && done === 0) break; // first batch failed entirely: stop, same error would repeat
     }
     if (errors.length) return { ok: done > 0, message: `${done} line(s) voiced. Problem: ${errors[0]}` };
-    return { ok: true, message: mode === "line" ? "New AI take ready. Listen to it in the line list." : `${done} line(s) voiced with ${provider === "gemini_tts" ? "Gemini TTS" : "ElevenLabs"}.` };
+    return { ok: true, message: mode === "line" ? "New AI take ready. Listen to it in the line list." : `${done} line(s) voiced with ${provider === "gemini_tts_rvc" ? "Gemini TTS (Own Voice converts them at render time)" : "Gemini TTS"}.` };
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : String(err) };
   }

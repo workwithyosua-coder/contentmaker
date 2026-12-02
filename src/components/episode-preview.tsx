@@ -2,13 +2,10 @@
 
 import { Player } from "@remotion/player";
 import { useState, useSyncExternalStore } from "react";
-import { ComicEpisode } from "../../video/src/comic/ComicEpisode";
 import { KoranKinetik } from "../../video/src/koran/KoranKinetik";
-import { DiagramTaktis } from "../../video/src/taktis/DiagramTaktis";
-import { Episode } from "../../video/src/Episode";
-import { COMPOSITION_FOR, DEFAULT_STYLE_ID, styleById } from "../../video/src/styles/registry";
+import { DEFAULT_STYLE_ID, styleById, themeFor } from "../../video/src/styles/registry";
 import { parseDirection } from "../../video/src/direction";
-import { FPS, HEIGHT, WIDTH, cueTotalFrames, totalFrames, type AssetUrls, type EpisodeLine, type EpisodeProps } from "../../video/src/types";
+import { FPS, HEIGHT, WIDTH, cueTotalFrames, type AssetUrls, type EpisodeLine, type EpisodeProps } from "../../video/src/types";
 import { castSprites, propFile, registerLineAssets, registerRemoteAssets } from "../../video/src/assets";
 import { measureSprite } from "../../video/src/cast/spriteFrame";
 import { buildBeats } from "../../video/src/beats";
@@ -17,13 +14,6 @@ import { buildBeats } from "../../video/src/beats";
 // from the selected takes: each take is decoded, its loudness measured per frame for the mouths, and the silence
 // at both ends skipped. Nothing is rendered or uploaded.
 
-/** Same composition the renderer uses for each style (ids registered in video/src/Root.tsx). */
-const COMPONENTS: Record<string, React.ComponentType<EpisodeProps & { reducedMotion?: boolean }>> = {
-  Episode,
-  EpisodeComic: ComicEpisode,
-  EpisodeKoran: KoranKinetik,
-  EpisodeTaktis: DiagramTaktis,
-};
 
 export type PreviewLine = Omit<EpisodeLine, "audio" | "frames" | "envelope" | "trimFrom" | "hasAudio"> & { take: string | null };
 
@@ -47,11 +37,10 @@ export function EpisodePreview({
   exact?: boolean;
 }) {
   const [state, setState] = useState<State>({ status: "idle" });
+  // the renderer's one composition (Koran Kinetik), in the episode's theme (newsprint or Diagram Taktis' dark grid)
   const preset = styleById(style);
-  const composition = COMPOSITION_FOR[preset.id] ?? "Episode";
-  const Component = COMPONENTS[composition] ?? Episode;
-  const takesReducedMotion = composition !== "Episode";
-  // 2D Vertical Comic: honour the viewer's reduced-motion setting (no shake, tilt wobble or speed-line pulses).
+  const theme = themeFor(preset.id);
+  // honour the viewer's reduced-motion setting (no whips, shakes or slams)
   const reduced = useSyncExternalStore(subscribeReduced, () => window.matchMedia(REDUCED).matches, () => false);
 
   async function load() {
@@ -68,7 +57,7 @@ export function EpisodePreview({
       const props: EpisodeProps = { title, lines: out, direction: { ...parseDirection(direction), exact }, assetUrls };
       // download every sprite and prop the episode shows before playing: a pose or prop that's still loading would
       // flash an empty frame at a cut
-      await preloadImages(imagesFor(props, composition)).catch(() => {});
+      await preloadImages(imagesFor(props)).catch(() => {});
       // uploaded sprites (Studio Assets) are measured before playback, so they're framed like the repo's sprites
       await Promise.all(Object.values(props.assetUrls?.cast ?? {}).map((u) => measureSprite(u))).catch(() => {});
       setState({ status: "ready", props });
@@ -78,15 +67,15 @@ export function EpisodePreview({
   }
 
   if (state.status === "ready") {
-    // cue styles end 0.5 s after a closing call-to-action line (no silent end card); the others keep theirs
-    const frames = composition === "EpisodeKoran" || composition === "EpisodeTaktis" ? cueTotalFrames(state.props.lines, state.props.direction) : totalFrames(state.props.lines, state.props.direction);
+    // ends 0.5 s after a closing call-to-action line (no silent end card)
+    const frames = cueTotalFrames(state.props.lines, state.props.direction);
     return (
       <div className="space-y-2">
         <div className="mx-auto w-full max-w-[360px] overflow-hidden rounded-control border border-border bg-black">
           <Player
             key={preset.id}
-            component={Component as typeof Episode}
-            inputProps={takesReducedMotion ? { ...state.props, reducedMotion: reduced } : state.props}
+            component={KoranKinetik}
+            inputProps={{ ...state.props, reducedMotion: reduced, theme }}
             durationInFrames={frames}
             compositionWidth={preset.resolution.width ?? WIDTH}
             compositionHeight={preset.resolution.height ?? HEIGHT}
@@ -178,8 +167,7 @@ function durationOf(url: string) {
 }
 
 /** Every image the cue styles will draw for this episode: both mouth frames of each pose used, the CTA poses, props. */
-function imagesFor(props: EpisodeProps, composition: string): string[] {
-  if (composition !== "EpisodeKoran" && composition !== "EpisodeTaktis") return [];
+function imagesFor(props: EpisodeProps): string[] {
   registerRemoteAssets(props.assetUrls);
   registerLineAssets(props.lines);
   const urls = new Set<string>();

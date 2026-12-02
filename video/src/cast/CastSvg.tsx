@@ -3,9 +3,8 @@ import React from "react";
 // Uco & Ocu as tall waist-up figures (viewBox 180×340): the heads from the Uco & Ocu Style Lab reference (PR #28),
 // with a longer torso, shoulders and sweater / blazer so they can fill a portrait frame without stretching.
 // Pure props, no state or timers: blinking, glances and eyebrow lifts are computed from the frame number.
-// Variants: "paper" (Koran Kinetik: white cut-out border + ink drop shadow) and "hud" (Diagram Taktis tones).
+// Variant: "paper" (Koran Kinetik, both themes): white cut-out border + ink drop shadow.
 
-export type CastVariant = "paper" | "hud";
 export type UcoMood = "loud" | "phone" | "squint" | "sweat";
 export type OcuMood = "deadpan" | "magnifier";
 
@@ -59,28 +58,25 @@ function Eye({ x, y, w, h, rx, glass, pupilR, dx, blink, lidLine }: { x: number;
 }
 
 export function UcoBust({
-  variant,
   mood = "loud",
   mouthOpen = false,
   sweatOffset = 0,
   motion = { frame: 0 },
 }: {
-  variant: CastVariant;
   mood?: UcoMood;
   mouthOpen?: boolean;
   /** px the sweat drop has slid down (frame-driven by the caller) */
   sweatOffset?: number;
   motion?: FaceMotion;
 }) {
-  const hud = variant === "hud";
   const y = sweatOffset;
   const { blink, dx, browLift } = faceState(motion, 101, 0);
-  const sweater = hud ? "#D97706" : "#F5A623";
-  const sweaterShade = hud ? "#B45309" : "#D98E14";
+  const sweater = "#F5A623";
+  const sweaterShade = "#D98E14";
   const squint = mood === "squint" || mood === "sweat";
   return (
     <svg viewBox="0 0 180 340" width="100%" height="100%" style={{ overflow: "visible" }} role="img" aria-label="Uco">
-      {variant === "paper" && <PaperBacking d={UCO_SILHOUETTE} />}
+      <PaperBacking d={UCO_SILHOUETTE} />
       <g stroke={INK} strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round">
         {/* sweater: shoulders, long torso, arms down the sides */}
         <path d="M22 340 L24 152 C26 122 58 112 90 112 C122 112 154 122 156 152 L158 340 Z" fill={sweater} />
@@ -139,26 +135,23 @@ export function UcoBust({
 }
 
 export function OcuBust({
-  variant,
   mood = "deadpan",
   mouthOpen = false,
   pointRight = false,
   motion = { frame: 0 },
 }: {
-  variant: CastVariant;
   mood?: OcuMood;
   mouthOpen?: boolean;
   /** CTA pose: right arm raised beside his head, index finger pointing right (fingertip at OCU_FINGERTIP) */
   pointRight?: boolean;
   motion?: FaceMotion;
 }) {
-  const hud = variant === "hud";
   const { blink, dx, browLift } = faceState(motion, 113, 41);
-  const blazer = hud ? "#1E3A5F" : "#587A7C";
-  const turtle = hud ? "#0F2942" : "#3A5859";
+  const blazer = "#587A7C";
+  const turtle = "#3A5859";
   return (
     <svg viewBox="0 0 180 340" width="100%" height="100%" style={{ overflow: "visible" }} role="img" aria-label="Ocu">
-      {variant === "paper" && <PaperBacking d={OCU_SILHOUETTE} />}
+      <PaperBacking d={OCU_SILHOUETTE} />
       <g stroke={INK} strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round">
         {/* blazer over a turtleneck, long torso */}
         <path d="M20 340 L24 150 C28 122 58 112 90 112 C122 112 152 122 156 150 L160 340 Z" fill={blazer} />

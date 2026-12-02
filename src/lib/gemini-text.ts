@@ -3,7 +3,7 @@ import { GEMINI_KEY_MISSING, GeminiError, extractImage, geminiApiKey, geminiErro
 
 // Gemini text generation (free tier) for the autonomous scheduler: topic seeds and unattended scripts.
 // Key: the same lookup as Gemini TTS (gemini-core.ts). Model: GEMINI_TEXT_MODEL, else gemini-3.5-flash-lite, with
-// gemini-3.8-flash tried when the first model is retired or unknown. Never the Anthropic API.
+// gemini-3.8-flash tried when the first model is retired or unknown.
 
 const API = () => process.env.GEMINI_API_BASE?.trim() || "https://generativelanguage.googleapis.com/v1beta"; // override only for tests
 

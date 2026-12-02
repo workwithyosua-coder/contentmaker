@@ -75,8 +75,10 @@ test("a switched-on platform with a blank required title or caption can't be pos
   assert.match(over[0].message, /over 2200/);
 });
 
-// ------------------------------------------------------------------ import graph: zero Anthropic on these paths
-const AI = [/src\/lib\/agents\//, /@anthropic-ai\//, /^anthropic$/];
+// ------------------------------------------------------------------ import graph: zero AI on these paths
+// Anthropic is gone from the app (src/lib/agents deleted, no SDK); the Gemini text clients are the one AI left, and the
+// zero-AI paths (Manual / Exact Import, approve without AI, captions, posting) never reach them either
+const AI = [/src\/lib\/agents\//, /@anthropic-ai\//, /^anthropic$/, /src\/lib\/gemini-(text|core)\.ts$/, /src\/lib\/publish\/gemini-captions\.ts$/];
 
 /** Static and dynamic value imports of a file (type-only imports are erased at build time, so they're skipped). */
 function importsOf(file: string): string[] {
@@ -113,7 +115,7 @@ function aiPath(entry: string): string[] | null {
   return null;
 }
 
-test("approve without AI, caption editing, post now and schedule never import the Anthropic client", () => {
+test("approve without AI, caption editing, post now and schedule never import an AI client (Anthropic or Gemini)", () => {
   for (const entry of [
     "src/app/create/publish-actions.ts", // approveWithoutAiAction, publishAction, setAutoPublishAction
     "src/components/publish-panel.tsx", // caption editing, shared caption, post / schedule buttons
@@ -130,6 +132,8 @@ test("approve without AI, caption editing, post now and schedule never import th
   ]) {
     assert.equal(aiPath(entry), null, `${entry} reaches AI via ${aiPath(entry)?.join(" → ")}`);
   }
-  // the check itself works: the AI caption action does reach the client
-  assert.ok(aiPath("src/app/create/actions.ts"));
+  // the check itself works: "Approve script & write captions with Gemini" does reach the Gemini client
+  assert.deepEqual(aiPath("src/app/create/actions.ts")?.at(-1), "src/lib/publish/gemini-captions.ts");
+  // and nothing in the app imports Anthropic any more
+  assert.equal(fs.existsSync(path.join(ROOT, "src/lib/agents")), false);
 });

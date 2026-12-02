@@ -143,7 +143,9 @@ test('episode videos keep <video preload="metadata"> (opening a page never pre-d
   const videos = page.match(/<video\b[^>]*>/g) ?? [];
   assert.ok(videos.length >= 1);
   for (const v of videos) assert.match(v, /preload="metadata"/, v);
-  assert.match(page, /href=\{await videoDownloadUrl\(video\.storage_path, `\$\{project\.title \?\? "episode"\}\.mp4`\)\}/);
+  // the signed download URL is resolved before the JSX (an inline await as a prop value trips jsx-ast-utils)
+  assert.match(page, /const downloadUrl = video \? await videoDownloadUrl\(video\.storage_path, `\$\{project\.title \?\? "episode"\}\.mp4`\) : null;/);
+  assert.match(page, /<a href=\{downloadUrl \?\? undefined\} className="btn btn-secondary">\s*Download MP4/);
   assert.doesNotMatch(page, /\$\{video\.url\}&download=/, "appending to a presigned R2 URL would break its signature");
   const tsx = fs.readdirSync(path.join(ROOT, "src"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".tsx"));
   for (const f of tsx) {

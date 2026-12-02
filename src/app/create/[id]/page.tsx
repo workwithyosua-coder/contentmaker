@@ -16,17 +16,17 @@ import { needsAngry } from "@/lib/studioAssets";
 import { parseDirection } from "../../../../video/src/direction";
 import { replaceCustomScriptAction, saveBeatsAction, saveDirectionAction } from "../studio-actions";
 import { requiredAssets } from "../../../../video/src/beats";
-import { usesImportantMessages } from "../../../../video/src/styles/registry";
+import { DEFAULT_STYLE_ID, usesImportantMessages } from "../../../../video/src/styles/registry";
 import { shotPrompts } from "@/lib/shot-prompts";
 import { PublishPanel } from "@/components/publish-panel";
 import { DirectorsReview } from "@/components/directors-review";
 import { latestReview } from "@/lib/insights/server";
 import { saveReviewAction } from "@/app/insights/actions";
 import { VideoUpload } from "@/components/video-upload";
-import { ScriptEditor, ScriptLine } from "@/components/script-editor";
+import { ScriptLine } from "@/components/script-editor";
 import { SetupNotice } from "@/components/setup-notice";
 import { Card, PLATFORM_LABEL } from "@/components/ui";
-import { EXPRESSIONS } from "@/lib/agents/writers-room";
+import { EXPRESSIONS } from "@/lib/script-parse";
 import { getEpisode, type ScriptRow } from "@/lib/episodes";
 import { estimateSeconds, formatDuration } from "@/lib/script-import";
 import { getBooth, recordingProgress } from "@/lib/recordings";
@@ -42,17 +42,12 @@ import { getOwner } from "@/lib/queries";
 import {
   approveScriptAction,
   deleteEpisodeAction,
-  importScriptAction,
   renderVideoAction,
-  moreIdeasAction,
-  pickIdeaAction,
-  reviseScriptAction,
   saveVideoToDriveAction,
   setVideoStyleAction,
   startVideoUploadAction,
   finishVideoUploadAction,
   writePlatformCaptionsAction,
-  unpickIdeaAction,
   updateLineAction,
 } from "../actions";
 import { approveWithoutAiAction, publishAction, setAutoPublishAction } from "../publish-actions";
@@ -65,15 +60,6 @@ import { STUDIO_ASSETS_HREF } from "@/lib/voice/acting";
 import { CopyPinnedComment } from "@/components/affiliate/handoff-card";
 
 export const maxDuration = 300;
-
-const PILLAR_LABEL: Record<string, string> = {
-  science: "Science",
-  politics_society: "Politics & society",
-  food: "Food",
-  academics: "Academics",
-  everyday_absurdities: "Everyday absurdities",
-  trending_news: "Trending news",
-};
 
 const BEAT_LABEL: Record<string, string> = {
   hook: "Hook",
@@ -113,7 +99,7 @@ async function Episode({
   if (!owner) return <SetupNotice />;
   const ep = await getEpisode(owner.id, id);
   if (!ep) notFound();
-  const { project, concepts, latestScript, captions } = ep;
+  const { project, latestScript, captions } = ep;
   const [progress, video, drive, booth, job] = await Promise.all([
     recordingProgress(project.id),
     latestVideo(project.id).catch(() => null),
@@ -144,8 +130,9 @@ async function Episode({
       : null;
   const rendering = isActiveJob(job?.status);
   const [[pubProject], pubAccounts, pubs] = await Promise.all([
-    db()<{ platform_captions: PlatformCaptions | null; publish_settings: Record<string, object>; auto_publish: boolean; publish_at: Date | null; video_style: string }[]>`
-      SELECT platform_captions, publish_settings, auto_publish, publish_at, video_style FROM content_projects WHERE id = ${project.id}`,
+    // checked_at: the database clock, read once, so this render never calls Date.now()
+    db()<{ platform_captions: PlatformCaptions | null; publish_settings: Record<string, object>; auto_publish: boolean; publish_at: Date | null; video_style: string; checked_at: Date }[]>`
+      SELECT platform_captions, publish_settings, auto_publish, publish_at, video_style, now() AS checked_at FROM content_projects WHERE id = ${project.id}`,
     publishAccounts(owner.id).catch(() => []),
     publicationsFor(project.id).catch(() => []),
   ]);
@@ -157,14 +144,14 @@ async function Episode({
         (e: Error) => ({ error: e.message }),
       )
     : undefined;
+  const checkedAt = pubProject?.checked_at.getTime() ?? 0;
   const publishing = pubs.some(
-    (p) => p.status === "uploading" || p.status === "processing" || (p.status === "queued" && p.run_after.getTime() < Date.now() + 60_000),
+    (p) => p.status === "uploading" || p.status === "processing" || (p.status === "queued" && p.run_after.getTime() < checkedAt + 60_000),
   );
-  const picked = concepts.find((c) => c.is_selected);
-  const working = ["ideating", "scripting", "captioning"].includes(project.status);
-  const scriptFailed = !latestScript && !!picked && !working && !!project.last_error;
-  // "Approve script & write captions" failed (e.g. a $0 Anthropic balance): offer the no-AI way through
+  const working = project.status === "captioning";
+  // "Approve script & write captions" didn't finish: offer the no-AI way through
   const captionStepFailed = !!latestScript && !working && !!project.last_error && !pubProject?.platform_captions && project.status === "awaiting_script_approval";
+  const downloadUrl = video ? await videoDownloadUrl(video.storage_path, `${project.title ?? "episode"}.mp4`) : null;
 
   return (
     <div className="space-y-4">
@@ -174,24 +161,12 @@ async function Episode({
         {project.direction && <p className="text-sm text-muted">Direction: {project.direction}</p>}
       </header>
 
-      {working && (
-        <Progress
-          text={
-            project.status === "ideating"
-              ? "Brainstorming ideas (about 40 seconds)."
-              : project.status === "captioning"
-                ? "Writing captions for TikTok, Instagram, YouTube and Facebook (about 20 seconds)."
-              : latestScript
-                ? "Rewriting the script with your notes (about a minute)."
-                : "Fact-checking with web search, then writing the dialogue (about 1.5 minutes)."
-          }
-        />
-      )}
+      {working && <Progress text="Gemini is writing captions for TikTok, Instagram, YouTube and Facebook (a few seconds)." />}
 
       {project.last_error && !working && (
         <div role="alert" className="rounded-card border p-4 text-sm" style={{ borderColor: "var(--bad)", background: "var(--bad-bg)" }}>
           <p className="font-semibold" style={{ color: "var(--bad)" }}>
-            {aiCreditError(project.last_error) ? "The AI captions couldn't be written." : "The last step didn't finish."}
+            The last step didn&apos;t finish.
           </p>
           <p className="mt-1">{project.last_error}</p>
           {captionStepFailed && (
@@ -201,66 +176,19 @@ async function Episode({
             {captionStepFailed && (
               <StepButton action={approveWithoutAiAction.bind(null, project.id)} label="Continue without AI captions" pendingLabel="Approving…" />
             )}
-            {project.status === "draft" && (
-              <StepButton action={moreIdeasAction.bind(null, project.id)} label="Try again" pendingLabel="Starting…" />
-            )}
-            {scriptFailed && picked && (
-              <>
-                <StepButton action={pickIdeaAction.bind(null, project.id, picked.id)} label="Try writing again" pendingLabel="Starting…" />
-                <StepButton action={unpickIdeaAction.bind(null, project.id)} label="Choose another idea" pendingLabel="…" variant="secondary" />
-              </>
-            )}
           </div>
         </div>
       )}
 
-      {/* Step 1: ideas */}
-      {!latestScript && concepts.length > 0 && (
-        <Card
-          title={picked ? `Writing: ${picked.title}` : "Pick an idea"}
-          action={
-            !picked && !working ? (
-              <StepButton
-                action={moreIdeasAction.bind(null, project.id)}
-                label="5 new ideas"
-                pendingLabel="Brainstorming…"
-                variant="secondary"
-              />
-            ) : null
-          }
-        >
-          <ul className="space-y-3">
-            {concepts.map((c) => (
-              <li key={c.id} className="ticket px-6 py-4">
-                <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px]">
-                  <span className="stamp text-muted">{PILLAR_LABEL[c.hook_type ?? ""] ?? c.hook_type}</span>
-                  {c.outline.needs_fact_check && <span className="text-muted">fact-checked before writing</span>}
-                </div>
-                <div className="font-semibold">{c.title}</div>
-                <p className="mt-1 text-sm">
-                  <b>{c.outline.hook_speaker === "uco" ? "Uco" : "Ocu"}:</b> “{c.hook}”
-                </p>
-                <div className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
-                  <p><span className="font-semibold" style={{ color: "var(--uco)" }}>Uco</span>: {c.outline.uco_take}</p>
-                  <p><span className="font-semibold" style={{ color: "var(--ocu)" }}>Ocu</span>: {c.outline.ocu_take}</p>
-                </div>
-                <p className="mt-2 text-xs text-muted">💡 {c.outline.enlightening_fact}</p>
-                {!picked && !working && (
-                  <div className="mt-3">
-                    <StepButton
-                      action={pickIdeaAction.bind(null, project.id, c.id)}
-                      label="Write this one"
-                      pendingLabel="Starting…"
-                    />
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
+      {/* an episode without a script (started in the retired AI ideas flow): paste one to carry on, no AI */}
+      {!latestScript && (
+        <Card title="Add the script">
+          <p className="mb-3 text-sm text-muted">This episode has no script yet. Paste one to continue (Manual / Exact Import, no AI).</p>
+          <ReplaceScriptForm action={replaceCustomScriptAction.bind(null, project.id)} direction={direction} />
         </Card>
       )}
 
-      {/* Step 2: script */}
+      {/* the script */}
       {latestScript && (
         <ScriptView
           script={ep.scripts.find((x) => x.version === wantVersion) ?? latestScript}
@@ -302,14 +230,16 @@ async function Episode({
           <div className="space-y-4">
             {!latestScript.approved_at && (
               <div className="space-y-2">
-                <StepButton action={approveScriptAction.bind(null, project.id)} label="Approve script & write captions" pendingLabel="Starting…" />
+                <StepButton action={approveScriptAction.bind(null, project.id)} label="Approve script & write captions with Gemini" pendingLabel="Starting…" />
                 <StepButton action={approveWithoutAiAction.bind(null, project.id)} label="Approve without AI (write captions myself)" pendingLabel="Approving…" variant="outline" wide />
               </div>
             )}
-            <ScriptEditor
-              reviseAction={reviseScriptAction.bind(null, project.id)}
-              importAction={importScriptAction.bind(null, project.id)}
-            />
+            <details>
+              <summary className="cursor-pointer text-sm font-semibold">Paste a new version of the script (no AI)</summary>
+              <div className="mt-3">
+                <ReplaceScriptForm action={replaceCustomScriptAction.bind(null, project.id)} direction={direction} />
+              </div>
+            </details>
           </div>
         </Card>
       )}
@@ -339,9 +269,9 @@ async function Episode({
       {booth?.script && (progress.recorded > 0 || custom) && (
         <Card title="Animation">
           <div className="space-y-4">
-            <VideoStylePicker value={pubProject?.video_style ?? "classic"} action={setVideoStyleAction.bind(null, project.id)} />
+            <VideoStylePicker value={pubProject?.video_style ?? DEFAULT_STYLE_ID} action={setVideoStyleAction.bind(null, project.id)} />
             <EpisodePreview
-              style={pubProject?.video_style ?? "classic"}
+              style={pubProject?.video_style ?? DEFAULT_STYLE_ID}
               title={booth.script.title || project.title || "Episode"}
               direction={custom ? direction : null}
               exact={custom}
@@ -367,7 +297,7 @@ async function Episode({
             <ShotPrompts
               prompts={shotPrompts(
                 booth.lines.map((l) => ({ index: l.index, speaker: l.speaker, beat: l.beat, expression: l.expression, subtitle: l.subtitle, visual: l.visual, thought_bubble: l.thought_bubble })),
-                pubProject?.video_style ?? "classic",
+                pubProject?.video_style ?? DEFAULT_STYLE_ID,
               )}
             />
             <div className="space-y-2 border-t border-border pt-4">
@@ -434,7 +364,7 @@ async function Episode({
             {video.duration_ms ? `, ${Math.round(video.duration_ms / 1000)} s long` : ""}.
           </p>
           <div className="mt-3 flex flex-wrap items-start gap-2">
-            <a href={await videoDownloadUrl(video.storage_path, `${project.title ?? "episode"}.mp4`)} className="btn btn-secondary">
+            <a href={downloadUrl ?? undefined} className="btn btn-secondary">
               Download MP4
             </a>
             {video.drive_url ? (
@@ -493,18 +423,18 @@ async function Episode({
           {!latestScript.approved_at && !pubProject?.platform_captions && (
             <div className="mb-4 space-y-2">
               <p className="text-sm text-muted">
-                Approve the script (v{latestScript.version}) to unlock posting. The AI can write each platform&apos;s caption, or you can approve without AI and
-                write them yourself (no Anthropic credit needed).
+                Approve the script (v{latestScript.version}) to unlock posting. Gemini can write each platform&apos;s caption, or you can approve without AI and
+                write them yourself.
               </p>
               {custom ? (
                 <>
                   {/* Manual / Exact Import episodes: the no-AI path comes first */}
                   <StepButton action={approveWithoutAiAction.bind(null, project.id)} label="Approve without AI (write captions myself)" pendingLabel="Approving…" wide />
-                  <StepButton action={approveScriptAction.bind(null, project.id)} label="Approve script & write captions" pendingLabel="Starting…" variant="outline" wide />
+                  <StepButton action={approveScriptAction.bind(null, project.id)} label="Approve script & write captions with Gemini" pendingLabel="Starting…" variant="outline" wide />
                 </>
               ) : (
                 <>
-                  <StepButton action={approveScriptAction.bind(null, project.id)} label="Approve script & write captions" pendingLabel="Starting…" wide />
+                  <StepButton action={approveScriptAction.bind(null, project.id)} label="Approve script & write captions with Gemini" pendingLabel="Starting…" wide />
                   <StepButton action={approveWithoutAiAction.bind(null, project.id)} label="Approve without AI (write captions myself)" pendingLabel="Approving…" variant="outline" wide />
                 </>
               )}
@@ -512,8 +442,8 @@ async function Episode({
           )}
           {latestScript.approved_at && !pubProject?.platform_captions && (
             <div className="mb-4 space-y-2">
-              <p className="text-sm text-muted">This script is approved but has no platform captions yet. Let the AI write them, or fill in defaults and edit them yourself.</p>
-              <StepButton action={writePlatformCaptionsAction.bind(null, project.id)} label="Write platform captions" pendingLabel="Writing… (about 20 s)" wide />
+              <p className="text-sm text-muted">This script is approved but has no platform captions yet. Let Gemini write them, or fill in defaults and edit them yourself.</p>
+              <StepButton action={writePlatformCaptionsAction.bind(null, project.id)} label="Write captions with Gemini" pendingLabel="Writing… (a few seconds)" wide />
               <StepButton action={approveWithoutAiAction.bind(null, project.id)} label="Write captions myself (no AI)" pendingLabel="Filling in…" variant="outline" wide />
             </div>
           )}
@@ -534,7 +464,7 @@ async function Episode({
               note: p.step?.note ?? null,
             }))}
             autoPublish={pubProject?.auto_publish ?? false}
-            publishAt={pubProject?.publish_at && pubProject.publish_at.getTime() > Date.now() ? pubProject.publish_at.toISOString() : null}
+            publishAt={pubProject?.publish_at && pubProject.publish_at.getTime() > checkedAt ? pubProject.publish_at.toISOString() : null}
             ready={
               !pubProject?.platform_captions
                 ? "Approve the script first (with or without AI) to fill in each platform's title and caption."
@@ -687,11 +617,6 @@ function ScriptView({
       )}
     </Card>
   );
-}
-
-/** Anthropic's "credit balance is too low" / billing errors, told apart from other failures. */
-function aiCreditError(err: string | null): boolean {
-  return Boolean(err && /credit balance|billing|insufficient (credit|funds|balance)|purchase credits/i.test(err));
 }
 
 /** The Director's Review card's body: the last review (Empty when none), or an Error state when it can't be loaded. */

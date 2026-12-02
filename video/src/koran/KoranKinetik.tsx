@@ -9,37 +9,45 @@ import { DirectorStage, WhipStreaks, type DirectorSkin } from "../shared/Directo
 import { BeatSubtitle, SubtitleScrim } from "../shared/MovieSubtitle";
 import { cameraAt, cutDirection, holdFrames, setMotionEnergy, whipOffset } from "../shared/motion";
 import { sfxCuesFor } from "../shared/sfxCues";
-import { EDITORIAL_PAPER_CUTOUT_STYLE } from "../styles/registry";
+import { EDITORIAL_PAPER_CUTOUT_STYLE, TACTICAL_VECTOR_HUD_STYLE, type KoranTheme } from "../styles/registry";
 import type { EpisodeLine, EpisodeProps } from "../types";
 
-// "Koran Kinetik" (editorial-paper-cutout), ported from the Uco & Ocu Style Lab reference (PR #28). Frame-driven only:
+// "Koran Kinetik" (editorial-paper-cutout), ported from the Uco & Ocu Style Lab reference (PR #28), the one renderer.
+// Its `theme` is the newsprint ("paper") or Diagram Taktis' dark grid ("taktis"): only the colours change (canvas,
+// washes, accents, grain); the layout, camera, cast framing and subtitles are the same. Frame-driven only:
 // camera framing per beat (medium push-in, punch close-up, slow creep, a mid-beat punch-in; shared/motion.ts), a slowly
 // drifting halftone paper, red kinetic stamps that slam in on emphasis beats, cut-out cast and props.
 // On-screen text: short kinetic stamps on emphasis beats only, and the line's English subtitle (never the Indonesian
 // line).
 
 const P = EDITORIAL_PAPER_CUTOUT_STYLE.palette;
+const T = TACTICAL_VECTOR_HUD_STYLE.palette;
 const G = EDITORIAL_PAPER_CUTOUT_STYLE.editingGrammar;
 
-export type CueProps = EpisodeProps & { reducedMotion?: boolean };
+export type CueProps = EpisodeProps & { reducedMotion?: boolean; theme?: KoranTheme };
 
-const SKIN: DirectorSkin = {
-  variant: "paper",
-  prop: "paper",
-  wash: { uco: P.ucoBg, ocu: "#7FA3A4", kind: "flat" },
-  fxColor: P.ink,
-  rim: { uco: null, ocu: null },
-  dimListener: 0.12,
-  arrow: { color: P.accent, outline: P.ink, ring: P.primary },
+type Theme = { skin: DirectorSkin; background: React.CSSProperties; grid: number; grain: "paper" | "dark" };
+const THEMES: Record<KoranTheme, Theme> = {
+  paper: {
+    skin: { wash: { uco: P.ucoBg, ocu: "#7FA3A4" }, fxColor: P.ink, dimListener: 0.12, arrow: { color: P.accent, outline: P.ink, ring: P.primary } },
+    background: { backgroundColor: P.canvas, backgroundImage: "radial-gradient(rgba(20,22,25,0.14) 2.4px, transparent 2.4px)", backgroundSize: "24px 24px" },
+    grid: 24,
+    grain: "paper",
+  },
+  taktis: {
+    skin: { wash: { uco: "rgba(245,158,11,0.42)", ocu: "rgba(56,189,248,0.36)" }, fxColor: T.accent, dimListener: 0.45, arrow: { color: T.accent, outline: T.canvas, ring: T.cyan } },
+    background: {
+      backgroundColor: T.canvas,
+      backgroundImage: "linear-gradient(rgba(56,189,248,0.07) 2px, transparent 2px), linear-gradient(90deg, rgba(56,189,248,0.07) 2px, transparent 2px)",
+      backgroundSize: "54px 54px",
+    },
+    grid: 54,
+    grain: "dark",
+  },
 };
 
-const BACKGROUND: React.CSSProperties = {
-  backgroundColor: P.canvas,
-  backgroundImage: "radial-gradient(rgba(20,22,25,0.14) 2.4px, transparent 2.4px)",
-  backgroundSize: "24px 24px",
-};
-
-export function KoranKinetik({ lines, direction, assetUrls, reducedMotion = false }: CueProps) {
+export function KoranKinetik({ lines, direction, assetUrls, reducedMotion = false, theme = "paper" }: CueProps) {
+  const t = THEMES[theme] ?? THEMES.paper;
   // uploaded props / SFX load from their public HTTPS URLs (saved on the beats, and passed by the renderer)
   registerRemoteAssets(assetUrls);
   registerLineAssets(lines);
@@ -50,12 +58,12 @@ export function KoranKinetik({ lines, direction, assetUrls, reducedMotion = fals
   // angry beats draw the repo's style-matched angry sprites directly (the shocked / defensive alias is gone)
   const beats = buildBeats(lines, direction);
   return (
-    <AbsoluteFill style={BACKGROUND}>
+    <AbsoluteFill style={t.background}>
       {/* each beat is a full-canvas opaque layer; it stays mounted (held on its last frame) while the next beat
           whips in over it, so no frame ever shows an empty background */}
       {beats.map((b, i) => (
         <Sequence key={b.id} from={b.startFrame} durationInFrames={b.durationInFrames + holdFrames(beats, i)} name={`${b.id} ${b.beatType} ${b.speaker}`}>
-          <KoranBeat beat={b} line={b.line === null ? null : lines[b.line]} reduced={reducedMotion} cutDir={cutDirection(beats, i)} />
+          <KoranBeat beat={b} line={b.line === null ? null : lines[b.line]} reduced={reducedMotion} cutDir={cutDirection(beats, i)} theme={t} />
         </Sequence>
       ))}
       <SubtitleScrim />
@@ -65,14 +73,14 @@ export function KoranKinetik({ lines, direction, assetUrls, reducedMotion = fals
         </Sequence>
       ))}
       <VoiceTrack lines={lines} beats={beats} />
-      <GrainVignette reduced={reducedMotion} tone="paper" />
+      <GrainVignette reduced={reducedMotion} tone={t.grain} />
       <SfxCues cues={sfxCuesFor(beats)} />
       {direction?.bgm && <BackgroundMusic volume={direction.bgmVolume} thoughtDuck={direction.thoughtDuck} urgent={Boolean(direction.urgentBgm)} beats={beats} lines={lines} underDialogue={direction.speechBgm} />}
     </AbsoluteFill>
   );
 }
 
-function KoranBeat({ beat, line, reduced, cutDir }: { beat: Beat; line: EpisodeLine | null; reduced: boolean; cutDir: -1 | 0 | 1 }) {
+function KoranBeat({ beat, line, reduced, cutDir, theme }: { beat: Beat; line: EpisodeLine | null; reduced: boolean; cutDir: -1 | 0 | 1; theme: Theme }) {
   const raw = useCurrentFrame();
   // past its end the beat holds its last frame underneath the next beat's whip
   const held = raw >= beat.durationInFrames;
@@ -82,11 +90,11 @@ function KoranBeat({ beat, line, reduced, cutDir }: { beat: Beat; line: EpisodeL
   // on shocked beats, a micro punch-in halfway through long beats, and a short shake on urgent impacts
   const cam = reduced ? { scale: 1, rotate: 0, x: 0, y: 0 } : cameraAt(beat, f, [G.pushInScale[0], G.pushInScale[1]]);
   return (
-    <AbsoluteFill style={{ ...BACKGROUND, backgroundPosition: reduced ? undefined : `${((beat.startFrame + f) * 0.5) % 24}px ${((beat.startFrame + f) * 0.3) % 24}px`, transform: x ? `translateX(${x}px)` : undefined }}>
+    <AbsoluteFill style={{ ...theme.background, backgroundPosition: reduced ? undefined : `${((beat.startFrame + f) * 0.5) % theme.grid}px ${((beat.startFrame + f) * 0.3) % theme.grid}px`, transform: x ? `translateX(${x}px)` : undefined }}>
       <AbsoluteFill style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.scale}) rotate(${cam.rotate}deg)`, transformOrigin: "50% 40%" }}>
-        <DirectorStage beat={beat} line={line} frame={f} skin={SKIN} reduced={reduced} camera={{ ...cam, y: cam.y, slideX: x }} />
+        <DirectorStage beat={beat} line={line} frame={f} skin={theme.skin} reduced={reduced} camera={{ ...cam, y: cam.y, slideX: x }} />
       </AbsoluteFill>
-      {x !== 0 && <WhipStreaks dir={cutDir} frame={raw} color={SKIN.fxColor} />}
+      {x !== 0 && <WhipStreaks dir={cutDir} frame={raw} color={theme.skin.fxColor} />}
     </AbsoluteFill>
   );
 }

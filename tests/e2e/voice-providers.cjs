@@ -84,11 +84,12 @@ const mock = http
   check('booth: no horizontal overflow', (await overflow()) <= 0);
   await page.screenshot({ path: `${OUT}/voice-1-booth.png` });
 
-  // ---- missing key: a clear message, no crash (simulated by switching to ElevenLabs without its key)
-  await page.getByLabel('ElevenLabs').check();
-  await page.waitForSelector('text=/Saved: ElevenLabs/');
+  // ---- a legacy ElevenLabs row (ElevenLabs was removed): it reads back as Gemini TTS, no crash, no ElevenLabs option
+  await sql`UPDATE content_projects SET voice_provider = 'elevenlabs' WHERE id = ${p.id}`;
   await page.reload();
-  check('booth: ElevenLabs without a key explains instead of crashing', (await page.locator('text=/ELEVENLABS_API_KEY isn.t set/').count()) > 0);
+  check('booth: a legacy elevenlabs provider shows as Gemini TTS (Free)', await page.getByLabel('Gemini TTS (Free)').isChecked());
+  check('booth: no ElevenLabs option, no ElevenLabs key message', (await page.getByLabel(/ElevenLabs/).count()) === 0 && (await page.locator('text=/ELEVENLABS/').count()) === 0);
+  check('booth: the two providers only', (await page.locator('input[type=radio][name=provider]').count()) === 2, `${await page.locator('input[type=radio][name=provider]').count()}`);
 
   // ---- Accounts: Own-Voice Models (RVC)
   await page.goto(`${base}/accounts`);

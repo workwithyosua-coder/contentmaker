@@ -5,7 +5,7 @@ import { headBoxFor, sweatPoint, type HeadBox } from "./spriteCalibration";
 import { bodyMotion, type MouthStage } from "../shared/motion";
 import { framedRect, spriteBox } from "./spriteFrame";
 import type { Emotion } from "../beats";
-import { OcuBust, UcoBust, type CastVariant, type OcuMood, type UcoMood } from "./CastSvg";
+import { OcuBust, UcoBust, type OcuMood, type UcoMood } from "./CastSvg";
 
 // Layered puppet: illustrated PNG sprites (public/cast/{uco|ocu}/{emotion}-{closed|open}.png, see cast/README.md),
 // with a 3-stage mouth from the voice loudness (closed / half-open / wide-open: the open frame's mouth squashed or
@@ -16,7 +16,6 @@ import { OcuBust, UcoBust, type CastVariant, type OcuMood, type UcoMood } from "
 
 export type PuppetProps = {
   who: "uco" | "ocu";
-  variant: CastVariant;
   emotion: Emotion;
   /** mouth this frame (from the voice loudness): 0 closed, 1 half-open, 2 wide-open */
   mouth: MouthStage;
@@ -73,7 +72,6 @@ export function CastPuppet(p: PuppetProps) {
           <SpriteMouth closed={spriteSrc(sprites.closed)} open={spriteSrc(sprites.open)} stage={p.mouth} mouth={box?.mouth ?? null} rect={sprites.remote && box ? uploadRect(sprites.closed, sprites.open, box) : null} />
         ) : p.who === "uco" ? (
           <UcoBust
-            variant={p.variant}
             mood={UCO_MOOD[p.emotion] ?? "loud"}
             mouthOpen={p.mouth > 0}
             sweatOffset={r ? 0 : Math.min(8, p.frame / 6)}
@@ -81,7 +79,6 @@ export function CastPuppet(p: PuppetProps) {
           />
         ) : (
           <OcuBust
-            variant={p.variant}
             mood={OCU_MOOD[p.emotion] ?? "deadpan"}
             mouthOpen={p.mouth > 0}
             pointRight={p.emotion === "cta"}

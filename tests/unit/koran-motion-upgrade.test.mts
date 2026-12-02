@@ -134,7 +134,7 @@ test("SFX budget: takeover cards, new props, at most 3 spaced impact accents and
   const outro = withOutro.find((b) => b.cameraShot === "cta-stinger")!;
   assert.deepEqual(sfxCuesFor(withOutro, { ding: true }).filter((c) => c.name === "ding").map((c) => c.frame), [outro.startFrame + ctaTapFrame(outro.durationInFrames)]);
   assert.equal(sfxCuesFor(withOutro, { ding: false }).at(-1)!.name, "pop");
-  assert.match(read("video/src/shared/Director.tsx"), /<FollowPill skin=\{skin\.prop\} frame=\{frame\} reduced=\{reduced\} tap=\{tap\} \/>/, "the pill flips at the same tap frame");
+  assert.match(read("video/src/shared/Director.tsx"), /<FollowPill frame=\{frame\} reduced=\{reduced\} tap=\{tap\} \/>/, "the pill flips at the same tap frame");
 });
 
 test("the music drops out for 0.25 s right before the final punchline lands, then comes back", () => {

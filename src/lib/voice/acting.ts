@@ -6,17 +6,25 @@ import type { TailReport } from "../../../video/src/voicedTail";
 import { ttsText, type PronunciationOverride } from "./phonetic";
 import { expressivenessCue } from "../insights/tunables";
 
-export const VOICE_PROVIDERS = ["gemini_tts", "elevenlabs", "gemini_tts_rvc"] as const;
+/**
+ * The voice stack: Gemini TTS (gemini-3.8-flash-tts, free, the default) and Own Voice (Gemini TTS acting converted to
+ * the user's voice by the RVC worker). Edge TTS is never picked: it's the automatic free fallback when Gemini's quota
+ * runs out (edge.ts).
+ */
+export const VOICE_PROVIDERS = ["gemini_tts", "gemini_tts_rvc"] as const;
 export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
-/** Providers the pickers offer. Own Voice = Gemini TTS acting, converted to the user's voice by the RVC worker. */
-export const SELECTABLE_PROVIDERS: readonly VoiceProvider[] = ["gemini_tts", "elevenlabs", "gemini_tts_rvc"];
+/** Providers the pickers offer. */
+export const SELECTABLE_PROVIDERS: readonly VoiceProvider[] = ["gemini_tts", "gemini_tts_rvc"];
 export const DEFAULT_PROVIDER: VoiceProvider = "gemini_tts";
 export const PROVIDER_LABEL: Record<VoiceProvider, string> = {
   gemini_tts: "Gemini TTS (Free)",
-  elevenlabs: "ElevenLabs",
   gemini_tts_rvc: "Own Voice (Gemini + RVC)",
 };
 
+/**
+ * A stored provider read back: anything that isn't a current provider is Gemini TTS, so a legacy row ("elevenlabs",
+ * from before ElevenLabs was removed; the database still allows the value, no migration) never crashes a page or a run.
+ */
 export const asProvider = (v: unknown): VoiceProvider => (VOICE_PROVIDERS as readonly string[]).includes(String(v)) ? (v as VoiceProvider) : DEFAULT_PROVIDER;
 
 export const DELIVERY_PRESETS = ["standard", "angry"] as const;
@@ -296,27 +304,22 @@ export function linesToVoice<L extends { index: number }>(lines: L[], hasTake: (
   return lines.filter((l) => !hasTake(l.index));
 }
 
-export type VoiceRoute = { ok: true; engine: "gemini" | "elevenlabs"; rvc?: boolean } | { ok: false; message: string; href?: string };
+export type VoiceRoute = { ok: true; engine: "gemini"; rvc?: boolean } | { ok: false; message: string; href?: string };
 
 /** Where missing Own-Voice models are uploaded. */
 export const STUDIO_ASSETS_HREF = "/accounts#studio-assets";
 
 /**
  * Which engine voices a line for the chosen provider, or why it can't (shown in the booth instead of crashing):
- * Gemini needs GEMINI_API_KEY; ElevenLabs needs its key and both cloned voices; Own Voice needs Gemini for the acted
- * base take and the speaking character's .pth model (never a silent fallback to Gemini's or ElevenLabs' voice).
+ * Gemini needs GEMINI_API_KEY; Own Voice needs Gemini for the acted base take and the speaking character's .pth model
+ * (never a silent fallback to Gemini's own voice).
  */
 export function routeVoice(
   provider: VoiceProvider,
-  env: { geminiKey: boolean; elevenLabsKey: boolean; elevenLabsVoices: boolean; rvcModels?: { uco: boolean; ocu: boolean } },
+  env: { geminiKey: boolean; rvcModels?: { uco: boolean; ocu: boolean } },
   speakers: ("uco" | "ocu")[] = ["uco", "ocu"],
 ): VoiceRoute {
-  if (provider === "gemini_tts") return env.geminiKey ? { ok: true, engine: "gemini" } : { ok: false, message: "GEMINI_API_KEY is not set in environment variables." };
-  if (provider === "elevenlabs") {
-    if (!env.elevenLabsKey) return { ok: false, message: "ELEVENLABS_API_KEY isn't set in Vercel yet. Switch the voice provider to Gemini TTS (Free)." };
-    if (!env.elevenLabsVoices) return { ok: false, message: "Clone Uco's and Ocu's voices on the Create page first, or switch to Gemini TTS (Free)." };
-    return { ok: true, engine: "elevenlabs" };
-  }
+  if (asProvider(provider) === "gemini_tts") return env.geminiKey ? { ok: true, engine: "gemini" } : { ok: false, message: "GEMINI_API_KEY is not set in environment variables." };
   // gemini_tts_rvc
   const missing = speakers.filter((w) => !env.rvcModels?.[w]);
   if (missing.length) {

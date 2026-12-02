@@ -41,7 +41,6 @@ export async function GET(request: Request) {
       users: row.users,
       posts: row.posts,
       region: process.env.VERCEL_REGION ?? null,
-      hasAnthropicKey: Boolean(process.env.ANTHROPIC_API_KEY),
       // The TikTok client key is public (it appears in the login URL); the secret is never shown.
       tiktok: {
         clientKey: process.env.TIKTOK_CLIENT_KEY ?? null,

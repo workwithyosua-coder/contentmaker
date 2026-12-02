@@ -2,6 +2,8 @@
 // reuse cached voices, and the serious ending without a FOLLOW + card. Pure code: no database, no network, no AI.
 // Run: npm run test:unit
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { applyCuesToLines, parseManualScript, storedDirection } from "../../src/lib/manualScriptParser.ts";
 import { reusableTakes } from "../../src/lib/takeReuse.ts";
@@ -10,7 +12,7 @@ import { parseDirection } from "../../video/src/direction.ts";
 import { coversCanvas, layersAt, propEntryFrame, speechBounds } from "../../video/src/shared/motion.ts";
 import { kineticAt, sfxCuesFor } from "../../video/src/shared/sfxCues.ts";
 import { END_HOLD, cueTotalFrames, outroMode, type EpisodeLine } from "../../video/src/types.ts";
-import { pathTo } from "./importGraph.mts";
+import { ROOT, pathTo } from "./importGraph.mts";
 
 const LINE1_CUE = `- Line 1 (Uco): prop: peta-relokasi-jawa · layout: takeover · stat: "UJUNG KULON KE ALAS PURWO | RELOKASI LINTAS JAWA?!" · SFX: stamp · on screen: "PINDAH KE ALAS PURWO?!"`;
 const SCRIPT = `Title: Badak Jawa Ujung Kulon
@@ -109,8 +111,9 @@ test("re-pasting unchanged dialogue reuses every cached take: zero new voice lin
   assert.deepEqual(reusableTakes(prev, next, new Set([0, 2])), [0, -1, 2]);
 });
 
-test("editing cues, style, BGM or Studio Assets and rendering never reach ElevenLabs", () => {
-  const ELEVEN = [/src\/lib\/voice\/(elevenlabs|profiles)\.ts$/];
+test("editing cues, style, BGM or Studio Assets and rendering never re-voice a line (cached takes only)", () => {
+  // the AI voice door (Gemini TTS, Own Voice's base take); ElevenLabs is gone (src/lib/voice/elevenlabs.ts deleted)
+  const VOICE = [/src\/lib\/voice\/(providers|gemini|elevenlabs|profiles)\.ts$/];
   for (const entry of [
     "src/app/create/studio-actions.ts", // paste a new version, save direction & cues, save beats, asset uploads
     "src/app/create/publish-actions.ts",
@@ -119,10 +122,11 @@ test("editing cues, style, BGM or Studio Assets and rendering never reach Eleven
     "src/lib/render.ts", // Render video
     "video/render.mts", // the renderer itself
   ]) {
-    assert.equal(pathTo(entry, ELEVEN), null, `${entry} reaches ElevenLabs via ${pathTo(entry, ELEVEN)?.join(" → ")}`);
+    assert.equal(pathTo(entry, VOICE), null, `${entry} reaches a TTS provider via ${pathTo(entry, VOICE)?.join(" → ")}`);
   }
   // the check works: the booth's AI-take action does reach it
-  assert.ok(pathTo("src/app/create/[id]/record/ai-actions.ts", ELEVEN));
+  assert.ok(pathTo("src/app/create/[id]/record/ai-actions.ts", VOICE));
+  assert.equal(fs.existsSync(path.join(ROOT, "src/lib/voice/elevenlabs.ts")), false);
 });
 
 test("a serious ending (no cta pose) gets no FOLLOW + card, and its last beat covers the very last frame", () => {

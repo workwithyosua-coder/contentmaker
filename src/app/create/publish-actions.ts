@@ -9,8 +9,7 @@ import { getOwner } from "@/lib/queries";
 import type { StepResult } from "./actions";
 
 // Approval without AI, caption edits and social publishing. Plain code and SQL only: nothing in this file's import
-// graph reaches the writers' room or the Anthropic client (tests/unit/zero-ai-publishing.test.mts checks it), so all
-// of it works with a $0 Anthropic balance.
+// graph reaches an AI model (tests/unit/zero-ai-publishing.test.mts checks it), so all of it works with no AI at all.
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 

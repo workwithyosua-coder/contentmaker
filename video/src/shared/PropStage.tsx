@@ -3,26 +3,21 @@ import { Img, spring, useVideoConfig } from "remotion";
 import type { PropTag } from "../beats";
 
 // The open half of a solo shot shows what the character is talking about: the beat's scene image (taped
-// Polaroid for Koran Kinetik, glowing HUD viewport for Diagram Taktis), or a coded topic prop for its propTag.
+// Polaroid), or a coded topic prop for its propTag.
 // Pops in on a spring, then drifts gently (2.5D parallax). Everything stays inside the box it's given, which the
 // director keeps inside x 60..940, y 520..1080.
 
-export type PropSkin = "paper" | "hud";
 export type Box = { x: number; y: number; w: number; h: number };
 
 const INK = "#141619";
 
 /** snappy pop: overshoots ~12 % and settles in ~0.4 s */
 export const PROP_SPRING = { mass: 0.5, damping: 9, stiffness: 230 } as const;
-/** props sit in the scene: the style's own shadow plus a soft contact shadow below */
-export const PROP_SHADOW: Record<PropSkin, string> = {
-  paper: "drop-shadow(8px 8px 0 rgba(20,22,25,0.9)) drop-shadow(0 22px 18px rgba(20,22,25,0.28))",
-  hud: "drop-shadow(0 0 16px rgba(56,189,248,0.45)) drop-shadow(0 22px 20px rgba(0,0,0,0.45))",
-};
+/** props sit in the scene as paper cut-outs (in both colour themes): a hard offset shadow plus a soft contact shadow */
+export const PROP_SHADOW = "drop-shadow(8px 8px 0 rgba(20,22,25,0.9)) drop-shadow(0 22px 18px rgba(20,22,25,0.28))";
 
 export function PropStage({
   box,
-  skin,
   tag,
   label,
   sceneImageUrl,
@@ -32,7 +27,6 @@ export function PropStage({
   delay = 6,
 }: {
   box: Box;
-  skin: PropSkin;
   tag: PropTag;
   /** short text on the prop (a price, a number), or null */
   label: string | null;
@@ -61,18 +55,14 @@ export function PropStage({
         transform: `translateY(${driftY}px) rotate(${tilt + driftR}deg) scale(${0.3 + 0.7 * pop})`,
         opacity: Math.min(1, pop * 2),
         transformOrigin: "50% 60%",
-        filter: PROP_SHADOW[skin],
+        filter: PROP_SHADOW,
       }}
     >
       {sceneImageUrl ? (
-        skin === "paper" ? (
-          <Polaroid url={sceneImageUrl} frame={frame} reduced={reduced} />
-        ) : (
-          <HudViewport url={sceneImageUrl} frame={frame} reduced={reduced} />
-        )
+        <Polaroid url={sceneImageUrl} frame={frame} reduced={reduced} />
       ) : (
         <svg viewBox="0 0 400 480" width="100%" height="100%" style={{ overflow: "visible" }} aria-hidden>
-          <Prop tag={tag} skin={skin} label={label} frame={reduced ? 40 : frame} />
+          <Prop tag={tag} label={label} frame={reduced ? 40 : frame} />
         </svg>
       )}
     </div>
@@ -98,33 +88,9 @@ function Polaroid({ url, frame, reduced }: { url: string; frame: number; reduced
   );
 }
 
-/** Glowing tactical viewport: cyan frame, corner ticks, scanlines, the image drifting behind (parallax). */
-function HudViewport({ url, frame, reduced }: { url: string; frame: number; reduced: boolean }) {
-  const pan = reduced ? 0 : Math.sin(frame / 45) * 10;
-  const scan = reduced ? 0 : (frame * 3) % 100;
-  return (
-    <div style={{ position: "absolute", inset: "4%", border: "4px solid #38BDF8", boxShadow: "0 0 24px rgba(56,189,248,0.55), inset 0 0 18px rgba(56,189,248,0.35)", background: "#0F172A", overflow: "hidden" }}>
-      <Img src={url} style={{ position: "absolute", left: "-8%", top: "-8%", width: "116%", height: "116%", objectFit: "cover", opacity: 0.92, transform: `translate(${pan}px, ${-pan / 2}px)` }} />
-      <div style={{ position: "absolute", inset: 0, backgroundImage: "repeating-linear-gradient(0deg, rgba(15,23,42,0.35) 0 2px, transparent 2px 6px)" }} />
-      <div style={{ position: "absolute", left: 0, right: 0, top: `${scan}%`, height: 6, background: "rgba(56,189,248,0.45)" }} />
-      {[
-        { left: 10, top: 10, b: "borderLeft", c: "borderTop" },
-        { right: 10, top: 10, b: "borderRight", c: "borderTop" },
-        { left: 10, bottom: 10, b: "borderLeft", c: "borderBottom" },
-        { right: 10, bottom: 10, b: "borderRight", c: "borderBottom" },
-      ].map(({ b, c, ...pos }, i) => (
-        <div key={i} style={{ position: "absolute", width: 34, height: 34, ...pos, [b]: "5px solid #F59E0B", [c]: "5px solid #F59E0B" }} />
-      ))}
-    </div>
-  );
-}
-
 // ------------------------------------------------------------------ coded topic props (viewBox 400×480)
 type Ink = { line: string; fill: string; soft: string; accent: string; hot: string; text: string; glow?: string };
-const SKINS: Record<PropSkin, Ink> = {
-  paper: { line: INK, fill: "#FFFFFF", soft: "#F4EFE6", accent: "#FFE600", hot: "#D9381E", text: INK },
-  hud: { line: "#38BDF8", fill: "#0F172A", soft: "#1E293B", accent: "#F59E0B", hot: "#EF4444", text: "#F8FAFC", glow: "drop-shadow(0 0 8px rgba(56,189,248,0.6))" },
-};
+const PAPER_INK: Ink = { line: INK, fill: "#FFFFFF", soft: "#F4EFE6", accent: "#FFE600", hot: "#D9381E", text: INK };
 
 function Tag({ x, y, text, k, rot = -6 }: { x: number; y: number; text: string; k: Ink; rot?: number }) {
   const w = Math.max(120, text.length * 26 + 40);
@@ -139,8 +105,8 @@ function Tag({ x, y, text, k, rot = -6 }: { x: number; y: number; text: string; 
   );
 }
 
-function Prop({ tag, skin, label, frame }: { tag: PropTag; skin: PropSkin; label: string | null; frame: number }) {
-  const k = SKINS[skin];
+function Prop({ tag, label, frame }: { tag: PropTag; label: string | null; frame: number }) {
+  const k = PAPER_INK;
   const sw = 6;
   const common = { stroke: k.line, strokeWidth: sw, strokeLinejoin: "round" as const, strokeLinecap: "round" as const };
   const g = { style: { filter: k.glow } };
@@ -149,8 +115,8 @@ function Prop({ tag, skin, label, frame }: { tag: PropTag; skin: PropSkin; label
       const bob = Math.sin(frame / 10) * 3;
       return (
         <g {...g}>
-          <path d="M110 120 L290 120 L262 440 L138 440 Z" fill={skin === "paper" ? "#E9D8C0" : k.soft} {...common} />
-          <path d="M120 220 L280 220 L262 440 L138 440 Z" fill={skin === "paper" ? "#8B5A2B" : "#7C4A1E"} stroke="none" />
+          <path d="M110 120 L290 120 L262 440 L138 440 Z" fill="#E9D8C0" {...common} />
+          <path d="M120 220 L280 220 L262 440 L138 440 Z" fill="#8B5A2B" stroke="none" />
           <path d="M110 120 L290 120 L262 440 L138 440 Z" fill="none" {...common} />
           {[0, 1, 2, 3].map((i) => (
             <rect key={i} x={140 + i * 32} y={150 + ((i * 37) % 50) + bob * (i % 2 ? 1 : -1)} width={40} height={40} rx={6} fill="rgba(255,255,255,0.75)" {...common} strokeWidth={4} transform={`rotate(${i * 13 - 15} ${160 + i * 32} ${170 + ((i * 37) % 50)})`} />
@@ -167,7 +133,7 @@ function Prop({ tag, skin, label, frame }: { tag: PropTag; skin: PropSkin; label
       return (
         <g {...g}>
           <rect x={90} y={30} width={220} height={420} rx={34} fill={k.fill} {...common} />
-          <rect x={110} y={70} width={180} height={320} rx={10} fill={skin === "paper" ? "#FFF6B0" : "#0B3B5C"} stroke={k.line} strokeWidth={4} />
+          <rect x={110} y={70} width={180} height={320} rx={10} fill="#FFF6B0" stroke={k.line} strokeWidth={4} />
           <path d="M150 140 L170 140 L188 200 L250 200 L262 160 L178 160" fill="none" {...common} />
           <circle cx={196} cy={222} r={10} fill={k.line} />
           <circle cx={240} cy={222} r={10} fill={k.line} />
@@ -209,7 +175,7 @@ function Prop({ tag, skin, label, frame }: { tag: PropTag; skin: PropSkin; label
             <line key={i} x1={124} y1={70 + i * 34} x2={i % 3 === 2 ? 230 : 276} y2={70 + i * 34} stroke={i === 6 ? k.hot : k.line} strokeWidth={i === 6 ? 8 : 4} opacity={i === 6 ? 1 : 0.6} />
           ))}
           <g transform={`translate(${mx} 274)`}>
-            <circle r={78} fill={skin === "paper" ? "rgba(255,230,0,0.25)" : "rgba(56,189,248,0.18)"} {...common} strokeWidth={10} />
+            <circle r={78} fill="rgba(255,230,0,0.25)" {...common} strokeWidth={10} />
             <line x1={56} y1={56} x2={120} y2={120} {...common} strokeWidth={22} />
           </g>
           {label && <Tag x={200} y={60} text={label} k={k} rot={4} />}

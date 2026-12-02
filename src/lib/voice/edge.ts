@@ -51,7 +51,7 @@ export const isEdgeTake = (aiPrompt: string | null | undefined) => Boolean(aiPro
 /**
  * The take's source as the renderer sees it: "ai_edge" for Edge TTS takes (and their RVC conversions) and "ai_gemini"
  * for Gemini TTS takes (and theirs), which speak at a natural pace already, so the renderer doesn't speed them up
- * like ElevenLabs takes ("ai").
+ * like legacy cloned-voice takes ("ai").
  */
 export function takeSource(source: string, aiPrompt: string | null | undefined): string {
   if (source !== "ai") return source;
@@ -64,7 +64,7 @@ export function takeSource(source: string, aiPrompt: string | null | undefined):
 /**
  * Which engine a scheduled episode is voiced with: gemini-3.8-flash-tts for both Gemini providers (Own Voice: the
  * acted, tail-cleaned base takes go on to RVC). Edge TTS only as the emergency fallback once a 429 survived its
- * paced retries (isQuotaError). Anything else: Edge TTS (never ElevenLabs unattended).
+ * paced retries (isQuotaError). Anything else: Edge TTS.
  */
 export function schedulerVoiceEngine(provider: VoiceProvider): "edge" | "gemini" {
   return provider === "gemini_tts" || provider === "gemini_tts_rvc" ? "gemini" : "edge";

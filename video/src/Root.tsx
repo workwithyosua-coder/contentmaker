@@ -1,12 +1,8 @@
 import React from "react";
 import { Composition } from "remotion";
 import { KoranKinetik } from "./koran/KoranKinetik";
-import { DiagramTaktis } from "./taktis/DiagramTaktis";
-import { Episode } from "./Episode";
-import { ComicEpisode } from "./comic/ComicEpisode";
-import { LipstickEffect } from "./lipstick/LipstickEffect";
-import lipstick from "./lipstick/data.json";
-import { FPS, HEIGHT, WIDTH, cueTotalFrames, totalFrames, type EpisodeProps } from "./types";
+import { KORAN_COMPOSITION } from "./styles/registry";
+import { FPS, HEIGHT, WIDTH, cueTotalFrames, type EpisodeProps } from "./types";
 
 const sample: EpisodeProps = {
   title: "Preview",
@@ -65,59 +61,18 @@ const sample: EpisodeProps = {
   ],
 };
 
+// The one composition: Koran Kinetik. Its `theme` prop picks the newsprint ("paper") or the Diagram Taktis dark grid.
 export function Root() {
   return (
-    <>
-      <Composition
-        id="Episode"
-        component={Episode}
-        fps={FPS}
-        width={WIDTH}
-        height={HEIGHT}
-        durationInFrames={300}
-        defaultProps={sample}
-        calculateMetadata={({ props }) => ({
-          durationInFrames: totalFrames(props.lines),
-        })}
-      />
-      <Composition
-        id="EpisodeComic"
-        component={ComicEpisode}
-        fps={FPS}
-        width={WIDTH}
-        height={HEIGHT}
-        durationInFrames={300}
-        defaultProps={{ ...sample, reducedMotion: false }}
-        calculateMetadata={({ props }) => ({ durationInFrames: totalFrames(props.lines) })}
-      />
-      <Composition
-        id="EpisodeKoran"
-        component={KoranKinetik}
-        fps={FPS}
-        width={WIDTH}
-        height={HEIGHT}
-        durationInFrames={300}
-        defaultProps={{ ...sample, reducedMotion: false }}
-        calculateMetadata={({ props }) => ({ durationInFrames: cueTotalFrames(props.lines, props.direction) })}
-      />
-      <Composition
-        id="EpisodeTaktis"
-        component={DiagramTaktis}
-        fps={FPS}
-        width={WIDTH}
-        height={HEIGHT}
-        durationInFrames={300}
-        defaultProps={{ ...sample, reducedMotion: false }}
-        calculateMetadata={({ props }) => ({ durationInFrames: cueTotalFrames(props.lines, props.direction) })}
-      />
-      <Composition
-        id="LipstickEffect"
-        component={LipstickEffect}
-        fps={FPS}
-        width={WIDTH}
-        height={HEIGHT}
-        durationInFrames={lipstick.totalFrames}
-      />
-    </>
+    <Composition
+      id={KORAN_COMPOSITION}
+      component={KoranKinetik}
+      fps={FPS}
+      width={WIDTH}
+      height={HEIGHT}
+      durationInFrames={300}
+      defaultProps={{ ...sample, reducedMotion: false, theme: "paper" as const }}
+      calculateMetadata={({ props }) => ({ durationInFrames: cueTotalFrames(props.lines, props.direction) })}
+    />
   );
 }

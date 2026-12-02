@@ -1,8 +1,8 @@
-// Browser test: approve, edit captions, post and schedule with a $0 Anthropic balance, on a 390 px phone.
-// Starts its own fake Anthropic API on :4011 that answers every request with the real "credit balance is too low"
-// error and counts the requests. Needs:
+// Browser test: approve, edit captions, post and schedule with no AI at all, on a 390 px phone. Gemini is the only AI
+// the app calls (Anthropic is gone); this starts its own fake Gemini API on :4012 that answers every request with a
+// 429 quota error and counts the requests. Needs:
 //   node tests/e2e/tiktok-mock.cjs                     (TikTok Content Posting API on :4020)
-//   the app on PORT (default 3007), started with ANTHROPIC_API_KEY=x ANTHROPIC_BASE_URL=http://localhost:4011
+//   the app on PORT (default 3007), started with GEMINI_API_KEY=x GEMINI_API_BASE=http://localhost:4012
 //   TIKTOK_API_BASE=http://localhost:4020 TOKEN_ENCRYPTION_KEY=<32 bytes b64> APP_PASSWORD=... DATABASE_URL=...
 const http = require('http');
 const crypto = require('crypto');
@@ -23,15 +23,15 @@ const enc = (plain) => {
   return Buffer.concat([iv, c.getAuthTag(), body]);
 };
 
-let anthropicCalls = 0;
+let aiCalls = 0;
 const mock = http
   .createServer((req, res) => {
-    anthropicCalls++;
+    aiCalls++;
     req.resume();
-    res.writeHead(400, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } }));
+    res.writeHead(429, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded for this model.' } }));
   })
-  .listen(4011);
+  .listen(4012);
 
 const LINES = [
   { beat: 'hook', speaker: 'uco', text: 'Mie pedas level 10 itu kemenangan, bukan siksaan!', subtitle: 'Level 10 noodles are a victory!', expression: 'excited' },
@@ -79,24 +79,26 @@ async function seed(userId, title, custom) {
   await p.click('button[type=submit]');
   await p.waitForURL(`${base}/`);
 
-  // ---- 1. AI captions with a $0 balance: clear error, inline "Continue without AI captions"
+  // ---- 1. "Approve script & write captions with Gemini" while Gemini fails: the rule-based captions, never a dead end
   await p.goto(`${base}/create/${epA}`);
-  await p.locator('button:text-is("Approve script & write captions")').first().click();
-  await p.waitForSelector('text=Continue without AI captions', { timeout: 60000 });
-  check('low balance: clear error title', (await p.locator('text=/credit balance is too low/i').count()) > 0);
-  check('low balance: AI path did call Anthropic (the mock works)', anthropicCalls > 0, `${anthropicCalls} call(s)`);
-  await p.locator('[role=alert]').first().scrollIntoViewIfNeeded();
-  await p.screenshot({ path: `${OUT}/zero-ai-1-credit-error.png`, fullPage: false });
-  const before = anthropicCalls;
   check('before approval: no shared caption box', (await p.locator('#shared-caption').count()) === 0);
-  await p.click('button:text-is("Continue without AI captions")');
-  await p.waitForSelector('#shared-caption', { timeout: 20000 });
+  check('no Anthropic credit-error card anywhere', (await p.locator('text=/credit balance|Continue without AI captions/i').count()) === 0);
+  await p.locator('button:text-is("Approve script & write captions with Gemini")').first().click();
+  // the captions are written in the background: reload until the caption editor shows
+  for (let i = 0; i < 30 && !(await p.locator('#shared-caption').count()); i++) {
+    await p.waitForTimeout(1000);
+    await p.reload();
+  }
   await p.waitForFunction(() => document.querySelector('textarea[name="tiktok.text"]')?.value.length > 0, null, { timeout: 20000 });
-  check('recovery: captions filled, no Anthropic call', anthropicCalls === before);
-  check('recovery: error card gone', (await p.locator('text=Continue without AI captions').count()) === 0);
+  check('Gemini down: the AI path did call Gemini (the mock works)', aiCalls > 0, `${aiCalls} call(s)`);
+  // non-empty alerts only: Next's route announcer is an always-mounted, empty role=alert region
+  const alerts = (await p.locator('[role=alert]').allInnerTexts()).filter((t) => t.trim());
+  const fallbackCaption = await p.locator('textarea[name="tiktok.text"]').inputValue();
+  check('Gemini down: the rule-based captions fill in, no error card', alerts.length === 0 && fallbackCaption.startsWith('Mie Pedas Level 10'), JSON.stringify({ alerts, caption: fallbackCaption.slice(0, 80) }));
+  await p.screenshot({ path: `${OUT}/zero-ai-1-gemini-fallback.png`, fullPage: false });
 
-  // ---- 2. Approve without AI, edit captions, validate, schedule, post: zero Anthropic calls
-  anthropicCalls = 0;
+  // ---- 2. Approve without AI, edit captions, validate, schedule, post: zero AI calls
+  aiCalls = 0;
   await p.goto(`${base}/create/${epB}`);
   const approve = p.locator('button:text-is("Approve without AI (write captions myself)")').last();
   await approve.scrollIntoViewIfNeeded();
@@ -191,7 +193,7 @@ async function seed(userId, title, custom) {
   check('post now works', true);
   await p.unroute('**/create/**');
   await p.screenshot({ path: `${OUT}/zero-ai-4-posted.png`, fullPage: true });
-  check('ZERO Anthropic calls: approve without AI, edit, validate, schedule, post', anthropicCalls === 0, `${anthropicCalls} call(s)`);
+  check('ZERO AI calls: approve without AI, edit, validate, schedule, post', aiCalls === 0, `${aiCalls} call(s)`);
 
   // dark mode: the approve-without-AI button on the navy card
   const dark = await b.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true });
@@ -222,10 +224,9 @@ async function seed(userId, title, custom) {
   await dp.screenshot({ path: `${OUT}/zero-ai-5-dark.png` });
   await dark.close();
 
-  // ---- 3. Manual / Exact Import: saved pre-approved with editable captions, no Anthropic calls
-  anthropicCalls = 0;
+  // ---- 3. Manual / Exact Import: saved pre-approved with editable captions, no AI calls
+  aiCalls = 0;
   await p.goto(`${base}/create`);
-  await p.click('text=Use my own script (No AI)');
   await p.fill('#mc-title', 'Bubur diaduk vs nggak diaduk');
   await p.fill('#mc-script', '1. UCO: "Bubur itu harus diaduk!"\n2. OCU: "Itu namanya kehilangan tekstur."');
   await p.click('button:text("Parse & preview beats")');
@@ -234,8 +235,8 @@ async function seed(userId, title, custom) {
   await p.waitForSelector('#shared-caption');
   const manualCaption = await p.locator('textarea[name="tiktok.text"]').inputValue();
   check('manual episode: pre-approved with default captions', manualCaption.startsWith('Bubur diaduk vs nggak diaduk'), manualCaption.split('\n')[0]);
-  check('manual episode: no approve step left', (await p.locator('button:text-is("Approve script & write captions")').count()) === 0);
-  check('manual episode: zero Anthropic calls', anthropicCalls === 0);
+  check('manual episode: no approve step left', (await p.locator('button:text-is("Approve script & write captions with Gemini")').count()) === 0);
+  check('manual episode: zero AI calls', aiCalls === 0, `${aiCalls} call(s)`);
   const manualId = p.url().split('/').pop();
 
   console.log('page errors:', errors.length, errors.slice(0, 3));

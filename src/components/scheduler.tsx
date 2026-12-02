@@ -16,7 +16,6 @@ import {
   regenerateSlotAction,
   retrySlotAction,
   runSlotAction,
-  savePropAction,
   saveScheduleAction,
   setSeedAction,
   setSeedsAction,
@@ -62,13 +61,17 @@ export function RuleEditor({
   initial,
   rvcReady,
   geminiReady,
+  affiliate = false,
 }: {
   initial: ScheduleRule;
   rvcReady: { uco: boolean; ocu: boolean };
   geminiReady: boolean;
+  /** the Affiliate feature flag: off hides the Affiliate Debate format (a saved one shows, and saves, as Comedy Debate) */
+  affiliate?: boolean;
 }) {
   const id = useId();
-  const [r, setR] = useState(initial);
+  const formats = affiliate ? FORMAT_IDS : FORMAT_IDS.filter((f) => f !== "affiliate");
+  const [r, setR] = useState(() => (affiliate ? initial : { ...initial, format_mix: initial.format_mix.map((f) => (f === "affiliate" ? "comedy_debate" : f)) }));
   const [state, setState] = useState<Result>(null);
   const [pending, start] = useTransition();
   const set = <K extends keyof ScheduleRule>(k: K, v: ScheduleRule[K]) =>
@@ -218,7 +221,7 @@ export function RuleEditor({
                     )
                   }
                 >
-                  {FORMAT_IDS.map((f) => (
+                  {formats.map((f) => (
                     <option key={f} value={f}>
                       {FORMATS[f].label}
                     </option>
@@ -782,108 +785,5 @@ function SlotRow({
       </div>
       <Note state={state} />
     </div>
-  );
-}
-
-// ------------------------------------------------------------------ the Prop Bank
-export type PropView = {
-  name: string;
-  keywords: string[];
-  category: string | null;
-  vetted: boolean;
-  source: "repo" | "upload";
-  url: string | null;
-};
-
-export function PropBankList({ props }: { props: PropView[] }) {
-  if (!props.length)
-    return (
-      <p className="text-sm text-muted">
-        No props yet. Upload props on an episode&apos;s asset checklist; they
-        appear here to tag.
-      </p>
-    );
-  return (
-    <ul className="space-y-3">
-      {props.map((p) => (
-        <li
-          key={p.name}
-          className="min-w-0 rounded-control border border-border p-3"
-        >
-          <PropRow prop={p} />
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function PropRow({ prop }: { prop: PropView }) {
-  const [tags, setTags] = useState(prop.keywords.join(", "));
-  const [vetted, setVetted] = useState(prop.vetted);
-  const [state, setState] = useState<Result>(null);
-  const [pending, start] = useTransition();
-  const dirty = tags !== prop.keywords.join(", ") || vetted !== prop.vetted;
-  return (
-    <form
-      className="min-w-0 space-y-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        start(async () =>
-          setState(
-            await savePropAction(prop.name, tags, vetted, prop.category ?? ""),
-          ),
-        );
-      }}
-    >
-      <div className="flex min-w-0 items-center gap-3">
-        {prop.url ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={prop.url}
-            alt=""
-            width={44}
-            height={44}
-            className="h-11 w-11 shrink-0 rounded-[6px] border border-border bg-surface-2 object-contain"
-          />
-        ) : (
-          <span
-            className="h-11 w-11 shrink-0 rounded-[6px] border border-border bg-surface-2"
-            aria-hidden
-          />
-        )}
-        <div className="min-w-0">
-          <code className="block break-all text-sm font-semibold">
-            {prop.name}
-          </code>
-          <span className="text-xs text-muted">
-            {prop.source === "repo" ? "Built in" : "Uploaded"}
-          </span>
-        </div>
-      </div>
-      <label className="block">
-        <span className="label">Keywords</span>
-        <input
-          className="field"
-          value={tags}
-          onChange={(e) => setTags(e.target.value)}
-          placeholder="comma-separated, e.g. kopi, es kopi, latte"
-        />
-      </label>
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="h-5 w-5"
-            checked={vetted}
-            onChange={(e) => setVetted(e.target.checked)}
-          />
-          Use in unattended episodes
-        </label>
-        <button className="btn btn-secondary" disabled={pending || !dirty}>
-          {pending ? "Saving…" : "Save tags"}
-        </button>
-      </div>
-      <Note state={state} />
-    </form>
   );
 }

@@ -4,8 +4,8 @@ import { recordingProgress } from "../recordings";
 import { youtubeTitle, type PlatformCaptions } from "./captions";
 import { hookLine, manualCaptions, statusAfterApproval } from "./manualCaptions";
 
-// Script approval and caption storage without AI. Nothing here (or below it) imports the writers' room or the
-// Anthropic client: approving without AI, editing captions and posting work with a $0 Anthropic balance.
+// Script approval and caption storage without AI. Nothing here (or below it) calls an AI model: approving without AI,
+// editing captions and posting work with no AI at all.
 
 /** Stores an episode's per-platform captions (the publish panel's defaults) and the Captions card's rows. */
 export async function saveCaptions(projectId: string, captions: PlatformCaptions) {

@@ -7,8 +7,6 @@ export const HEIGHT = 1920;
 export const GAP_FRAMES = 6;
 /** End card length. */
 export const END_FRAMES = 3 * FPS;
-/** Center 80% safe zone (TikTok / Reels / Shorts UI stays outside it). */
-export const SAFE = { left: 108, right: 108, top: 192, bottom: 192 };
 
 export type Speaker = "uco" | "ocu";
 export type Expression = "deadpan" | "angry" | "calm" | "furious" | "worried" | "excited" | "thinking" | "smug" | string;
@@ -66,23 +64,6 @@ export type AssetUrls = { props?: Record<string, string>; sfx?: Record<string, s
 
 export type EpisodeProps = { title: string; lines: EpisodeLine[]; direction?: RenderDirection | null; assetUrls?: AssetUrls | null };
 
-// Uco & Ocu style bible: high-contrast split on charcoal.
-export const COLORS = {
-  ink: "#0E0E12",
-  canvas: "#1E1E24",
-  // Uco, left, warm
-  uco: "#E85D04", // burnt orange
-  ucoAmber: "#F48C06",
-  ucoDeep: "#9D3A02",
-  // Ocu, right, cool
-  ocu: "#3A5A78", // slate blue
-  ocuTeal: "#2A6F7B",
-  ocuDeep: "#16283A",
-  // highlights
-  yellow: "#FFD60A",
-  white: "#F8F9FA",
-};
-
 /**
  * When each line starts. Tight comedic cutting:
  * - Uco cuts in on Ocu: overlap 3 frames (0.1 s), only over the 0.15 s of silence kept at the end of each take, so
@@ -137,8 +118,6 @@ export function timeline(lines: TimedLine[], direction?: RenderDirection | null)
   return { starts, end: t };
 }
 
-/** Video length (classic / comic styles): the lines, plus the 3-second end card unless the direction turns the CTA off. */
-export const totalFrames = (lines: EpisodeLine[], direction?: RenderDirection | null) => timeline(lines, direction).end + (direction?.cta === false ? 0 : END_FRAMES);
 
 /** After the last spoken word of a CTA line, the outro holds this long (0.5 s), instead of a separate silent end card. */
 export const CTA_HOLD = 15;

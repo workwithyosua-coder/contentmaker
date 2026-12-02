@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { applyNudges, clampTunable, clampTunables, DEFAULT_TUNABLES, expressivenessCue, TUNABLE_BOUNDS, TUNABLE_KEYS } from "../../src/lib/insights/tunables.ts";
+import { applyNudges, clampTunables, DEFAULT_TUNABLES, expressivenessCue, TUNABLE_BOUNDS, TUNABLE_KEYS } from "../../src/lib/insights/tunables.ts";
 import { canActivate, cleanRule, LESSON_CAP, planLesson, playbookBlock, sameRule, type Lesson } from "../../src/lib/insights/playbook.ts";
 import { engagementScore, quartiles, snapshotWindow } from "../../src/lib/insights/score.ts";
 import { fetchFacebook, fetchInstagram, fetchYouTube, HttpError, NoNumbersError, type Getter } from "../../src/lib/insights/metrics.ts";
@@ -384,10 +384,9 @@ test("render: the manifest carries the tunables; gaps, the BGM level under speec
   setMotionEnergy(1);
   // the wiring
   assert.match(read("video/render.mts"), /exact: Boolean\(manifest\.custom\), \.\.\.\(manifest\.tunables \?\? \{\}\) \};/);
-  for (const f of ["video/src/koran/KoranKinetik.tsx", "video/src/taktis/DiagramTaktis.tsx"]) {
-    assert.match(read(f), /setMotionEnergy\(direction\?\.motionEnergy\);/);
-    assert.match(read(f), /underDialogue=\{direction\.speechBgm\}/);
-  }
+  // Koran Kinetik is the one renderer (Diagram Taktis is its colour theme), so one file carries the wiring
+  assert.match(read("video/src/koran/KoranKinetik.tsx"), /setMotionEnergy\(direction\?\.motionEnergy\);/);
+  assert.match(read("video/src/koran/KoranKinetik.tsx"), /underDialogue=\{direction\.speechBgm\}/);
   assert.match(read("src/app/api/render/[id]/route.ts"), /renderManifest\(src, assetUrls, tunables\)/);
 });
 

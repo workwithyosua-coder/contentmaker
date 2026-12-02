@@ -16,6 +16,7 @@
 # next.js
 /.next/
 /out/
+video/out/
 
 # production
 /build
