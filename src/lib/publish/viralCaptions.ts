@@ -1,7 +1,8 @@
 // The cross-platform viral caption pack: one master MP4, packaging native to each platform, built from the episode
 // title, its opening line, the topic and (for scheduled episodes) the viral brief.
-//   YouTube Shorts   a searchable title of at most 60 characters, a short keyword-rich description, 3-5 hashtags
-//                    with #Shorts first
+//   YouTube Shorts   a searchable title of at most 60 characters with no hashtags; a description of a one-line
+//                    curiosity hook, a keyword-rich body naming the episode's concept, and a debate question for the
+//                    comments; then #Shorts leading 3-5 Indonesian topic hashtags at the end
 //   Instagram Reels  a first line above the "…more" fold built on the DM share ("Kirim ke <send target>"), a
 //                    one-sentence takeaway, 3-5 topical tags
 //   TikTok           a natural-language search caption carrying the search keywords, a low-friction comment question,
@@ -18,6 +19,8 @@ export const IG_HOOK_MAX = 80;
 /** TikTok's comment limit. */
 export const PINNED_COMMENT_MAX = 150;
 export const HASHTAG_RANGE: [number, number] = [3, 5];
+/** The YouTube description's first line: one punchy line, short enough to show above "...more". */
+export const YT_HOOK_MAX = 100;
 export { YT_TITLE_MAX };
 
 export type PackInput = {
@@ -27,6 +30,8 @@ export type PackInput = {
   /** the topic seed (often "X: A atau B? Taruhannya: ...") */
   topic?: string | null;
   brief?: Partial<Pick<ViralBrief, "sendTarget" | "searchKeywords" | "socialCurrencyAngle" | "openLoopQuestion">> | null;
+  /** the named concept the topic is about (concepts.ts), written exactly so in the YouTube description and TikTok caption */
+  concept?: string | null;
 };
 
 const oneLine = (s: unknown) =>
@@ -66,6 +71,84 @@ function hashtagSet(given: (string | null | undefined)[], filler: string[]): str
 }
 const FILLER = ["UcoOcu", "KomediEdukasi", "FaktaUnik"];
 
+// ------------------------------------------------------------------ YouTube Shorts title and description
+const HASHTAG_RX = /#[\p{L}\p{N}_]+/gu;
+/** A YouTube title with no hashtags at all (#Shorts included), cut at a word to 60 characters. */
+export const ytTitleText = (s: unknown) => clipWords(oneLine(String(s ?? "").replace(HASHTAG_RX, " ")), YT_TITLE_MAX);
+
+/** The comment question: the topic's own "A atau B?" debate, asked the viewer ("Lo tim A atau tim B? ..."). */
+export function debateQuestion(p: Pick<PackInput, "topic" | "title" | "brief">): string {
+  const debate = debateLine(p.topic, p.title, p.brief?.openLoopQuestion);
+  return `Lo ${debate.replace(/^Tim/, "tim").replace(/atau Tim/, "atau tim")} Tulis alasan lo di komentar.`;
+}
+
+const mentions = (text: string, term: string) => text.toLowerCase().includes(term.toLowerCase());
+
+/**
+ * What a YouTube Shorts description lacks (empty = complete): line 1 a single punchy hook (at most 100 characters,
+ * not the question), a comment question on a later line, the concept named exactly, and no hashtags inside the text
+ * (they go at the end, #Shorts first: the `hashtags` field).
+ */
+export function ytDescriptionProblems(desc: string, o: { concept?: string | null } = {}): string[] {
+  const out: string[] = [];
+  const lines = desc.split("\n").map((l) => l.trim()).filter(Boolean);
+  const hook = lines[0] ?? "";
+  if (!hook) out.push("YouTube description has no hook line");
+  else if (hook.length > YT_HOOK_MAX) out.push(`YouTube description line 1 is ${hook.length} characters (a one-line hook, max ${YT_HOOK_MAX})`);
+  if (!lines.slice(1).some((l) => l.includes("?"))) out.push("YouTube description has no debate / comment question after the hook");
+  if (HASHTAG_RX.test(desc)) out.push("YouTube description has hashtags inside the text (they go at the end, #Shorts first)");
+  HASHTAG_RX.lastIndex = 0;
+  if (o.concept && !mentions(desc, o.concept)) out.push(`YouTube description doesn't name the concept "${o.concept}"`);
+  return out;
+}
+
+/**
+ * A complete YouTube Shorts description from any draft (Gemini's or the rules'): hashtags taken out of the text, line 1
+ * cut to one punchy hook, the body kept (with the concept added when it isn't named), and the debate question last.
+ * Same input, same output; the result passes ytDescriptionProblems.
+ */
+export function repairYtDescription(desc: string, p: PackInput): string {
+  const clean = String(desc ?? "")
+    .replace(HASHTAG_RX, " ")
+    .split("\n")
+    .map((l) => oneLine(l))
+    .filter(Boolean);
+  const fallbackHook = sentence(p.brief?.openLoopQuestion, YT_HOOK_MAX) || sentence(p.hook, YT_HOOK_MAX) || oneLine(p.title) || "Uco & Ocu";
+  let hook = clean[0] ?? "";
+  let rest = clean.slice(1);
+  if (!hook) hook = fallbackHook;
+  else if (hook.length > YT_HOOK_MAX) {
+    // a long first paragraph: its first sentence is the hook and the rest of it opens the body; a first sentence that
+    // is itself too long stays whole in the body under the fallback hook (never a hook cut mid-thought)
+    const para = hook;
+    const first = para.match(/^.+?[.!?](\s|$)/)?.[0].trim() ?? para;
+    if (first.length <= YT_HOOK_MAX) {
+      hook = first;
+      rest = [oneLine(para.slice(para.indexOf(first) + first.length)), ...rest].filter(Boolean);
+    } else {
+      hook = fallbackHook.length <= YT_HOOK_MAX ? fallbackHook : clipWords(fallbackHook, YT_HOOK_MAX);
+      rest = [para, ...rest];
+    }
+  }
+  // the comment question: the last later line with a "?", else the topic's debate question
+  const qi = rest.map((l) => l.includes("?")).lastIndexOf(true);
+  const question = qi >= 0 ? rest[qi] : debateQuestion(p);
+  let body = rest.filter((_, i) => i !== qi).join(" ");
+  const concept = oneLine(p.concept);
+  if (concept && !mentions(`${hook} ${body} ${question}`, concept)) body = `${body}${body ? " " : ""}Konsepnya: ${concept}.`;
+  return [hook, body, question].filter(Boolean).join("\n\n");
+}
+
+/**
+ * #Shorts first, then 3-5 Indonesian topic hashtags: the concept's and the keywords' (at most 4), the show's #UcoOcu,
+ * and the show's filler only when that leaves fewer than 3.
+ */
+function ytHashtagSet(topicTags: (string | null | undefined)[]): string[] {
+  const topic = hashtagSet(topicTags.filter((t) => t?.replace(/^#/, "").toLowerCase() !== "shorts"), []).slice(0, HASHTAG_RANGE[1] - 1);
+  const tags = hashtagSet([...topic, FILLER[0]], []);
+  return ["Shorts", ...(tags.length >= HASHTAG_RANGE[0] ? tags : hashtagSet(tags, FILLER).slice(0, HASHTAG_RANGE[0]))];
+}
+
 /** The search keywords: the brief's when it has 3-5, else phrases from the topic and title (the hook only if short of 3). */
 export function packKeywords(p: PackInput): string[] {
   const given = (p.brief?.searchKeywords ?? []).map((k) => oneLine(k).toLowerCase()).filter(Boolean);
@@ -80,7 +163,8 @@ export function packKeywords(p: PackInput): string[] {
 export function debateLine(...sources: (string | null | undefined)[]): string {
   for (const src of sources) {
     for (const seg of oneLine(src).split(/[:.!]|taruhannya/i)) {
-      const m = /^\s*(.+?)\s+atau\s+(.+?)\?\s*$/i.exec(seg.trim());
+      // "A atau B?" (anything after the question mark, like a named concept, is ignored)
+      const m = /^\s*([^?]+?)\s+atau\s+([^?]+?)\?/i.exec(seg.trim());
       if (!m) continue;
       const [a, b] = [m[1], m[2]].map((x) => x.replace(/^(tim|team)\s+/i, "").trim());
       if (a.split(/\s+/).length <= 4 && b.split(/\s+/).length <= 4) return `Tim ${cap(a)} atau Tim ${cap(b)}?`;
@@ -114,16 +198,19 @@ export function viralPack(p: PackInput): PlatformCaptions {
   const opener = hook && hook.toLowerCase() !== title.toLowerCase() ? sentence(hook, 150) : sentence(p.brief?.openLoopQuestion, 150) || title;
   const debate = debateLine(p.topic, title, p.brief?.openLoopQuestion);
   const igHook = clipWords(target ? `Kirim ke ${target}.` : `Kirim ke temen yang lagi bahas ${kws[0]}.`, IG_HOOK_MAX);
+  const concept = oneLine(p.concept);
+  const conceptTag = concept ? toHashtag(concept) : null;
+  const ttCaption = tiktokCaption(title, opener, kws, debate);
   const pinned = clipWords(p.brief?.socialCurrencyAngle ? `Buktinya: ${sentence(p.brief.socialCurrencyAngle, 110)} Lo udah tahu ini?` : `${sentence(hook || title, 110)} ${debate}`, PINNED_COMMENT_MAX);
   return {
     youtube: {
-      title: clipWords(title, YT_TITLE_MAX),
-      description: `${opener}\n\nUco dan Ocu bahas ${listJoin(kws)}. ${takeaway}`.trim(),
+      title: ytTitleText(title) || "Uco & Ocu",
+      description: repairYtDescription(`${sentence(opener, YT_HOOK_MAX)}\nUco dan Ocu bahas ${listJoin(concept && !kws.some((k) => mentions(k, concept)) ? [concept, ...kws] : kws)}. ${takeaway}`, p),
       tags: [...kws, "uco ocu", "komedi edukasi"],
-      hashtags: hashtagSet(["Shorts", ...kwTags], FILLER),
+      hashtags: ytHashtagSet([conceptTag, ...kwTags]),
     },
     tiktok: {
-      caption: tiktokCaption(title, opener, kws, debate),
+      caption: withConcept(ttCaption, concept),
       hashtags: hashtagSet(kwTags, FILLER),
       pinned_comment: pinned,
     },
@@ -133,19 +220,28 @@ export function viralPack(p: PackInput): PlatformCaptions {
 }
 
 // ------------------------------------------------------------------ the rules every pack meets
+/** A TikTok caption that names the concept: "Uco dan Ocu bahas <concept>." before the question when it's missing. */
+function withConcept(caption: string, concept: string): string {
+  if (!concept || mentions(caption, concept)) return caption;
+  const q = caption.lastIndexOf(" Lo ");
+  return q > 0 ? `${caption.slice(0, q)} Konsepnya: ${concept}.${caption.slice(q)}` : `${caption} Konsepnya: ${concept}.`;
+}
+
 function hasKeyword(text: string, k: string) {
   return text.toLowerCase().includes(k.toLowerCase());
 }
 const tagsOk = (h: string[] | undefined) => Array.isArray(h) && h.length >= HASHTAG_RANGE[0] && h.length <= HASHTAG_RANGE[1];
 
 /** What breaks the platform rules (empty = ready). `keywords` / `sendTarget` are the brief's when there is one. */
-export function packProblems(c: PlatformCaptions, o: { keywords: string[]; sendTarget?: string | null }): string[] {
+export function packProblems(c: PlatformCaptions, o: { keywords: string[]; sendTarget?: string | null; concept?: string | null }): string[] {
   const out: string[] = [];
   const yt = youtubeTitle(c.youtube);
   if (!yt || yt.length > YT_TITLE_MAX) out.push(`YouTube title is ${yt.length} characters (max ${YT_TITLE_MAX})`);
   if (c.youtube.title.trim().length > YT_TITLE_MAX) out.push(`YouTube title is cut from ${c.youtube.title.trim().length} characters`);
+  if (c.youtube.title.includes("#")) out.push("YouTube title has a hashtag (titles carry none)");
   const ytTags = c.youtube.hashtags ?? [];
-  if (!tagsOk(ytTags) || ytTags[0]?.toLowerCase() !== "shorts") out.push(`YouTube needs ${HASHTAG_RANGE[0]}-${HASHTAG_RANGE[1]} hashtags with #Shorts first`);
+  if (ytTags[0]?.toLowerCase() !== "shorts" || !tagsOk(ytTags.slice(1))) out.push(`YouTube needs #Shorts first, then ${HASHTAG_RANGE[0]}-${HASHTAG_RANGE[1]} topic hashtags`);
+  out.push(...ytDescriptionProblems(c.youtube.description, { concept: o.concept }));
   const ig = c.instagram.hook.trim();
   if (!/^kirim\b/i.test(ig) || !SHARE_TRIGGER.test(ig)) out.push('Instagram first line must be the DM share ("Kirim ke ...")');
   if (ig.length > IG_HOOK_MAX) out.push(`Instagram first line is ${ig.length} characters (max ${IG_HOOK_MAX}, above the fold)`);
@@ -168,9 +264,12 @@ export function packProblems(c: PlatformCaptions, o: { keywords: string[]; sendT
 export const CAPTION_PACK_SCHEMA = {
   type: "OBJECT",
   properties: {
-    youtubeTitle: { type: "STRING", description: `Judul YouTube Shorts maks ${YT_TITLE_MAX} karakter, kata kunci / rasa penasaran di depan, tanpa #Shorts` },
-    youtubeDescription: { type: "STRING", description: "1-2 kalimat padat yang memuat kata kunci pencarian" },
-    youtubeHashtags: { type: "ARRAY", items: { type: "STRING" }, description: "3-5 hashtag tanpa #, Shorts paling depan" },
+    youtubeTitle: { type: "STRING", description: `Judul YouTube Shorts maks ${YT_TITLE_MAX} karakter, kata kunci / rasa penasaran di depan, TANPA hashtag apa pun` },
+    youtubeDescription: {
+      type: "STRING",
+      description: `3 baris dipisah baris kosong: (1) hook rasa penasaran SATU baris maks ${YT_HOOK_MAX} karakter, (2) 1-2 kalimat berisi kata kunci dan konsepnya, (3) pertanyaan debat untuk komentar. Tanpa hashtag.`,
+    },
+    youtubeHashtags: { type: "ARRAY", items: { type: "STRING" }, description: "Shorts paling depan, lalu 3-5 hashtag topik bahasa Indonesia, tanpa #" },
     instagramHook: { type: "STRING", description: `Baris pertama maks ${IG_HOOK_MAX} karakter: "Kirim ke <sendTarget>..."` },
     instagramTakeaway: { type: "STRING", description: "Satu kalimat inti / bukti" },
     instagramHashtags: { type: "ARRAY", items: { type: "STRING" }, description: "3-5 hashtag topik tanpa #" },
@@ -194,11 +293,12 @@ Send target: ${oneLine(p.brief?.sendTarget) || "(tidak ada)"}
 Bukti / social currency: ${oneLine(p.brief?.socialCurrencyAngle) || "(tidak ada)"}
 Open loop: ${oneLine(p.brief?.openLoopQuestion) || "(tidak ada)"}
 Kata kunci pencarian (pakai persis): ${kws.join(" | ")}
+Konsep utama (tulis persis istilah ini di deskripsi YouTube dan caption TikTok): ${oneLine(p.concept) || "(tidak ada)"}
 Naskah:
 ${script}
 
 ATURAN
-- YouTube Shorts: judul maks ${YT_TITLE_MAX} karakter, kata kunci atau rasa penasaran di depan, tanpa basa-basi dan tanpa #Shorts; deskripsi 1-2 kalimat yang memuat kata kunci; 3-5 hashtag dengan Shorts paling depan.
+- YouTube Shorts: judul maks ${YT_TITLE_MAX} karakter, kata kunci atau rasa penasaran di depan, tanpa basa-basi dan TANPA hashtag. Deskripsi 3 baris: (1) hook rasa penasaran satu baris yang nendang (maks ${YT_HOOK_MAX} karakter), (2) 1-2 kalimat yang memuat kata kunci dan konsep utamanya, (3) pertanyaan debat yang natural untuk dijawab di komentar (mis. "Lo tim A atau tim B? Tulis alasan lo di komentar."). Tidak ada hashtag di dalam deskripsi; hashtag terpisah: Shorts paling depan lalu 3-5 hashtag topik bahasa Indonesia.
 - Instagram Reels: baris pertama maks ${IG_HOOK_MAX} karakter berupa ajakan DM "Kirim ke <send target>..." supaya terbaca sebelum "...more"; lalu satu kalimat inti; 3-5 hashtag topik (bukan spam).
 - TikTok: caption bahasa natural yang memuat SEMUA kata kunci pencarian di atas, lalu satu pertanyaan ringan yang gampang dijawab di komentar; 3-5 hashtag; pinnedComment maks ${PINNED_COMMENT_MAX} karakter (bukti singkat + pancingan balasan).
 - Facebook Reels: baris 1 pertanyaan debat dua kubu ("Tim X atau Tim Y?") yang memancing komentar dan share; lalu satu kalimat konteks.
@@ -226,9 +326,13 @@ export function mergeCaptionPack(raw: unknown, input: PackInput): { captions: Pl
     return fallback;
   };
 
-  const ytTitle = str("youtubeTitle").replace(/#shorts/gi, "").trim();
-  const ytDesc = str("youtubeDescription");
-  const ytTags = tagsFrom("youtubeHashtags", ["Shorts"]);
+  // hashtags out first; an over-long title then falls back to the rule-based one (never cut mid-thought)
+  const ytTitle = oneLine(String(r.youtubeTitle ?? "").replace(HASHTAG_RX, " "));
+  const ytDescRaw = String(r.youtubeDescription ?? "").replace(/\r/g, "").trim();
+  const ytDesc = oneLine(ytDescRaw);
+  const ytTopic = hashtagSet((Array.isArray(r.youtubeHashtags) ? (r.youtubeHashtags as unknown[]).map((t) => String(t ?? "")) : []).filter((t) => t.replace(/^#/, "").toLowerCase() !== "shorts"), []);
+  const ytTags = ytTopic.length >= HASHTAG_RANGE[0] ? ["Shorts", ...ytTopic.slice(0, HASHTAG_RANGE[1])] : null;
+  const concept = oneLine(input.concept);
   const igHook = str("instagramHook");
   const igTake = sentence(r.instagramTakeaway, 200);
   const igTags = tagsFrom("instagramHashtags");
@@ -242,9 +346,14 @@ export function mergeCaptionPack(raw: unknown, input: PackInput): { captions: Pl
   const captions: PlatformCaptions = {
     youtube: {
       title: take(ytTitle.length >= 10 && ytTitle.length <= YT_TITLE_MAX, ytTitle, base.youtube.title, `YouTube title ${ytTitle.length ? `${ytTitle.length} characters` : "missing"} (max ${YT_TITLE_MAX}): used the rule-based title`),
-      description: take(ytDesc.length >= 20 && kws.some((k) => hasKeyword(ytDesc, k)), ytDesc, base.youtube.description, "YouTube description without a search keyword: used the rule-based one"),
+      description: ((d) => {
+        // Gemini's text, made complete: one-line hook, body with the concept, the comment question; no hashtags inside
+        const fixed = repairYtDescription(d, input);
+        if (fixed !== d.trim()) fixes.push(`YouTube description repaired (${ytDescriptionProblems(d, { concept }).join("; ") || "layout"})`);
+        return fixed;
+      })(take(ytDesc.length >= 20 && kws.some((k) => hasKeyword(ytDesc, k)), ytDescRaw, base.youtube.description, "YouTube description without a search keyword: used the rule-based one")),
       tags: base.youtube.tags,
-      hashtags: take(Boolean(ytTags), ytTags!, base.youtube.hashtags!, "YouTube hashtags: fewer than 3 usable"),
+      hashtags: take(Boolean(ytTags), ytTags!, base.youtube.hashtags!, `YouTube hashtags: fewer than ${HASHTAG_RANGE[0]} topic tags after #Shorts`),
     },
     instagram: {
       hook: take(
@@ -258,11 +367,14 @@ export function mergeCaptionPack(raw: unknown, input: PackInput): { captions: Pl
       hashtags: take(Boolean(igTags), igTags!, base.instagram.hashtags, "Instagram hashtags: fewer than 3 usable"),
     },
     tiktok: {
-      caption: take(
-        ttFound >= Math.min(SEARCH_KEYWORDS_RANGE[0], kws.length) && ttCaption.includes("?") && ttCaption.length <= 2000,
-        ttCaption,
-        base.tiktok.caption,
-        `TikTok caption carries ${ttFound} search keyword(s) and ${ttCaption.includes("?") ? "a" : "no"} question: used the rule-based one`,
+      caption: withConcept(
+        take(
+          ttFound >= Math.min(SEARCH_KEYWORDS_RANGE[0], kws.length) && ttCaption.includes("?") && ttCaption.length <= 2000,
+          ttCaption,
+          base.tiktok.caption,
+          `TikTok caption carries ${ttFound} search keyword(s) and ${ttCaption.includes("?") ? "a" : "no"} question: used the rule-based one`,
+        ),
+        concept,
       ),
       hashtags: take(Boolean(ttTags), ttTags!, base.tiktok.hashtags, "TikTok hashtags: fewer than 3 usable"),
       pinned_comment: take(pin.length >= 10 && pin.length <= PINNED_COMMENT_MAX, pin, base.tiktok.pinned_comment!, `pinned comment ${pin.length} characters (1-${PINNED_COMMENT_MAX}): used the rule-based one`),

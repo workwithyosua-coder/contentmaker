@@ -192,18 +192,24 @@ test("Uco is pronounced: plain Uco for Edge (U-co made it say Uko), Ucho for Gem
   assert.doesNotMatch(job.text, /U-co|@|\./);
 });
 
-test("cards say PSIKOLOGI / GRAFIK only for a named concept / a drawn graph; otherwise FAKTA / DATA", () => {
-  // b8 at 0:38 and b12 at 0:58 of the live episode
-  const b8 = overlayFor({ text: "Kampus ngajarin teori lawas, sementara kantor nyari skill yang beda jauh.", subtitle: "", overlay: "brain-badge" }, "TEORI LAWAS");
+test("cards say PSIKOLOGI / GRAFIK only for a named concept / a drawn graph; otherwise their category, FAKTA or DATA", () => {
+  // b8 at 0:38 and b12 at 0:58 of the live episode: b8 is about work, so (PR #80) an AI script's card draws the
+  // law / work icon instead of claiming PSIKOLOGI; an exact (manual) script's card stays the FAKTA badge
+  const b8line = { text: "Kampus ngajarin teori lawas, sementara kantor nyari skill yang beda jauh.", subtitle: "", overlay: "brain-badge" };
+  const b8 = overlayFor(b8line, "TEORI LAWAS");
   const b12 = overlayFor({ text: "Dunia udah berubah, lo nggak bisa ngandelin nilai IPK doang.", subtitle: "", overlay: "wave-graph" }, "SKILL DI ATAS IPK");
-  assert.equal(b8!.graphic, false);
+  assert.equal(b8!.graphic, true);
+  assert.equal(b8!.category, "law_work");
+  assert.deepEqual(cardHeader(b8!.kind, b8!.title, b8!.graphic, b8!.category), ["HUKUM & KERJA", "TEORI LAWAS"]);
+  const b8exact = overlayFor(b8line, "TEORI LAWAS", false)!;
+  assert.equal(b8exact.graphic, false);
+  assert.deepEqual(cardHeader(b8exact.kind, "", b8exact.graphic), ["FAKTA"]);
   assert.equal(b12!.graphic, false);
-  assert.deepEqual(cardHeader(b8!.kind, "", b8!.graphic), ["FAKTA"]);
   assert.deepEqual(cardHeader(b12!.kind, "", b12!.graphic), ["DATA"]);
   const bias = overlayFor({ text: "Itu namanya bias konfirmasi, lo cuma liat yang lo mau.", subtitle: "", overlay: "brain-badge" })!;
   assert.deepEqual(cardHeader(bias.kind, bias.title, bias.graphic), ["PSIKOLOGI", "BIAS"]);
-  assert.match(read("video/src/shared/VisualStage.tsx"), /cardHeader\(kind, graphic \? title : "", graphic\)/);
-  assert.match(showBiblePrompt({ format: "koran_kinetik", label: "Koran Kinetik", brief: "b", seed: "s", bankProps: "" }), /"brain-badge" HANYA kalau baris itu menyebut konsep psikologi ber-NAMA/);
+  assert.match(read("video/src/shared/VisualStage.tsx"), /const full = cardHeader\(kind, graphic \? title : "", graphic, category\)/);
+  assert.match(showBiblePrompt({ format: "koran_kinetik", label: "Koran Kinetik", brief: "b", seed: "s", bankProps: "" }), /"brain-badge" HANYA kalau baris itu menyebut konsep ber-NAMA/);
 });
 
 test("scheduled episodes are Shorts-length: Comedy Debate 10-12 lines (38-46 s), Koran Kinetik 12-14 (48-60 s), the outro included", () => {

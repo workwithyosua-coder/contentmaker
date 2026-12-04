@@ -144,7 +144,19 @@ export const NATURAL_PACE = "natural, conversational Indonesian speaking speed, 
 /** Ocu, on top: crisp and steady, without dragging (no slow pauses or stretched syllables). */
 export const OCU_PACE = "crisp and steady, clear enunciation, no drawn-out pauses or stretched syllables";
 /** Added when the line says the show's handle. */
-export const HANDLE_DICTION = 'say the names "Uco Ocu" the Indonesian way, "OO-cho OH-chu" (c as in "ch", never "k"), both names distinct';
+export const HANDLE_DICTION = 'say the handle "Ucho Ochu" as two distinct names, every syllable clear';
+/**
+ * The names' Indonesian pronunciation, in speechMetadata.style whenever a line says one (never in the spoken text):
+ * "Uco" ends on a clean open "o" (Gemini drifted to "Ucok"), "Ocu" is a soft "O-cu" (it drifted to "Oh cuk").
+ */
+export const NAME_RULES = {
+  uco: '"Ucho" is Indonesian "U-co", clean open final "o" (never "Ucok")',
+  ocu: '"Ochu" is a soft Indonesian "O-cu", one word (never "Oh cuk")',
+} as const;
+/** The pronunciation rule for the names a Gemini TTS text says (empty when it says neither). */
+export function namePronunciation(text: string): string {
+  return [/\bUcho/.test(text) ? NAME_RULES.uco : "", /\bOchu/.test(text) ? NAME_RULES.ocu : ""].filter(Boolean).join("; ");
+}
 
 /** Instruction text that must never be spoken: the old prompt's phrases and any inline style label. */
 export const INSTRUCTION_IN_TEXT = /\bbacakan dalam\b|\bucapkan persis\b|\btanpa menambah atau mengubah\b|\bstyle\s*:|\bspeak (this|the following)\b/i;
@@ -182,7 +194,10 @@ export function geminiSpeech(
   if (/Ucho Ochu/.test(text)) parts.push(HANDLE_DICTION);
   const note = (extra ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
   if (note) parts.push(note);
-  return { text, style: parts.join("; ").slice(0, 400) };
+  // the names' pronunciation (at most ~130 characters) goes after the capped delivery, so it is never cut off
+  const names = namePronunciation(text);
+  const style = parts.join("; ").slice(0, 400);
+  return { text, style: names ? `${style}; ${names}` : style };
 }
 
 /** The generateContent body for one line: the verbatim dialogue in parts[0].text, the acting cue in speechMetadata.style. */

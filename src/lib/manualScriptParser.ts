@@ -49,6 +49,8 @@ export type ManualLine = {
   end_s: number | null;
   sfx: string[];
   overlay: string | null;
+  /** concept card category (video/src/conceptCards.ts) picking the card's icon; AI scripts set it, manual ones may not */
+  card_category?: string | null;
   callouts: string[] | null;
   /** "takeover" (Evidence Takeover) or "standard" */
   layout: "standard" | "takeover";

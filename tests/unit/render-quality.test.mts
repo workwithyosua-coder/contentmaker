@@ -28,8 +28,8 @@ test("explainer cards: one header, never 'GRAFIK GRAFIK' / 'PSIKOLOGI PSIKOLOGI'
   assert.deepEqual(cardHeader("brain-badge", "DOPAMIN"), ["PSIKOLOGI", "DOPAMIN"]);
   // a line with no concept the card can draw: a text badge of its own headline (never the label again)
   const plain = overlayFor({ text: "Mikroplastik nyampe ke perut lo.", subtitle: "", overlay: "wave-graph" }, "MIKROPLASTIK DI PERUT");
-  assert.deepEqual(plain, { kind: "wave-graph", title: "MIKROPLASTIK DI PERUT", graphic: false });
-  assert.deepEqual(overlayFor({ text: "Ini soal dopamin.", subtitle: "", overlay: "brain-badge" }, "X"), { kind: "brain-badge", title: "DOPAMIN", graphic: true });
+  assert.deepEqual(plain, { kind: "wave-graph", title: "MIKROPLASTIK DI PERUT", graphic: false, category: "data" });
+  assert.deepEqual(overlayFor({ text: "Ini soal dopamin.", subtitle: "", overlay: "brain-badge" }, "X"), { kind: "brain-badge", title: "DOPAMIN", graphic: true, category: "psychology" });
   assert.equal(overlayFor({ text: "Nggak ada apa-apa.", subtitle: "", overlay: "wave-graph" }, ""), null, "no concept, no headline: no card");
   assert.equal(overlayFor({ text: "x", subtitle: "", overlay: "none" }, "Y"), null);
 });
@@ -53,7 +53,7 @@ test("explainer cards never invent ENDORFIN / DOPAMIN chips or draw a graph with
   );
   assert.equal(beats[0].overlay, null, "no concept + a prop: the prop shows");
   assert.equal(beats[0].propImage, "nasi-padang-blender");
-  assert.deepEqual(beats[1].overlay, { kind: "brain-badge", title: "DOPAMIN", graphic: true });
+  assert.deepEqual(beats[1].overlay, { kind: "brain-badge", title: "DOPAMIN", graphic: true, category: "psychology" });
 });
 
 // ------------------------------------------------------------------ 1. thought bubbles
@@ -97,7 +97,8 @@ test("generated props: style references must be real PNGs (the live run sent the
   assert.match(srv, /export const isPng = /);
   assert.match(srv, /if \(data && isPng\(data\)\) refs\.push/);
   assert.match(srv, /redirect: "manual"/, "a redirect to the login page is never followed into an 'image'");
-  assert.match(srv, /\/input image\|INVALID_ARGUMENT\/i\.test\(String\(e\)\)\) throw e;[\s\S]*?retrying without style references[\s\S]*?geminiImage\(`\$\{prop\.prompt\}\. \$\{PROP_STYLE\}`, \[\]\)/);
+  assert.match(srv, /\/input image\|INVALID_ARGUMENT\/i\.test\(String\(e\)\)\) throw e;[\s\S]*?retrying without style references[\s\S]*?geminiImage\(propPrompt, \[\]\)/);
+  assert.match(srv, /const propPrompt = `\$\{textFreePropPrompt\(prop\.prompt\) \|\| "a simple everyday object"\}\. \$\{PROP_STYLE\}`/, "both attempts send the text-free prompt");
   assert.match(read("src/proxy.ts"), /\|props\/\|cast\/\|/, "the public prop / cast images load without the login cookie");
 });
 

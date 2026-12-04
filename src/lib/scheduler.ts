@@ -5,6 +5,7 @@
 // One slot = one episode: queued → scripting → voicing → rendering → ready_to_post → published (any step → failed;
 // a failed slot goes back to queued on retry).
 import { CAMERA_SHOTS, clampCue, clampWords, parseStat } from "../../video/src/beats";
+import { asCardCategory, inferCardCategory } from "../../video/src/conceptCards";
 
 /** A takeover stat card's subline, at most (the card wraps it on up to 3 lines and never cuts a word). */
 export const STAT_SUBLINE_MAX = 42;
@@ -346,6 +347,7 @@ export type DraftLine = {
   callout?: string | null;
   statCard?: string | null;
   explainerCard?: string | null;
+  cardCategory?: string | null;
   sfx?: string[] | null;
   prop?: string | null;
   thought?: boolean;
@@ -450,6 +452,8 @@ export function sanitizeScript(draft: DraftScript, props: { fresh: string[] }, f
       end_s: null,
       sfx,
       overlay: explainer,
+      // the concept card's icon: the script's category, else the one the line's words point to (never a default brain)
+      ...(explainer === "brain-badge" ? { card_category: asCardCategory(d.cardCategory) ?? inferCardCategory(`${text} ${d.subtitle ?? ""}`) ?? "psychology" } : {}),
       callouts: null,
       layout,
       stat: statText,

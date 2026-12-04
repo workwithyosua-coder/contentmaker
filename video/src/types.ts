@@ -36,6 +36,8 @@ export type ManifestLine = {
   sfx?: string[] | null;
   /** explainer card: wave-graph / brain-badge / none (rules pick one when omitted) */
   overlay?: string | null;
+  /** concept card category (psychology / finance / data / health / law_work / tech_scam): picks the card's icon */
+  card_category?: string | null;
   /** Manual mode: public HTTPS URLs of the uploaded custom props / SFX this line uses (name → URL) */
   asset_urls?: AssetUrls | null;
   /** Manual / Exact Import: short on-screen callout (2–4 words) that floats as kinetic text on this line */

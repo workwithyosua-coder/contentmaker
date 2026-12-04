@@ -103,3 +103,33 @@ export function lensOnCanvas(fig: { cx: number; top: number; s: number }, lens: 
 export const INSPECT_FACE_X = 640;
 /** Two-shot faces while Ocu inspects a prop: the pair shifted left (Uco 300 → 260, Ocu 790 → 700) for the same reason. */
 export const INSPECT_PAIR_X = { uco: 260, ocu: 700 } as const;
+
+// ------------------------------------------------------------------ two-shot props: above both heads
+/** Air between a two-shot prop and the nearest hair line (the prop's 6 px hover and 1.04x pulse fit inside it). */
+export const FACE_GAP = 28;
+/** A placed head on the canvas (Director's Placed["head"]): face centre x, hair top, chin, head height. */
+export type CanvasHead = { cx: number; top: number; chin: number; height: number };
+
+/**
+ * The region of a face nothing may cover: hair top to chin, and wide enough for the eyes and glasses. Calibrated
+ * sprites put the eyes within 0.27 × the head height of the face centre (Ocu's glasses: 149 px left, 85 px right of
+ * his face on a 570 px head), so ±0.45 × the head height covers them with room to spare.
+ */
+export function faceBox(h: CanvasHead): { x: number; y: number; w: number; h: number } {
+  const half = h.height * 0.45;
+  return { x: h.cx - half, y: h.top, w: half * 2, h: h.chin - h.top };
+}
+
+/**
+ * A two-shot's prop (Ocu inspecting it, or any line's prop), PR #64's solo inspecting placement aside: the box sits
+ * entirely above both characters' hair lines (FACE_GAP of air), under `ceiling` (the stage top, or the stamp / card
+ * above it), centred on `anchorX` (Ocu's magnifying glass) and kept inside the safe columns, clear of the right-hand
+ * icon rail (x ≤ 940). Square, `want` px at most; null when less than 140 px is left (better no prop than a covered face).
+ */
+export function pairPropBox(anchorX: number, heads: CanvasHead[], ceiling: number, want = 260): { x: number; y: number; w: number; h: number } | null {
+  const floor = Math.min(...heads.map((h) => h.top)) - FACE_GAP;
+  const size = Math.min(want, floor - ceiling);
+  if (size < 140) return null;
+  const x = Math.min(940 - size, Math.max(60, anchorX - size / 2));
+  return { x: Math.round(x), y: Math.round(floor - size), w: Math.round(size), h: Math.round(size) };
+}

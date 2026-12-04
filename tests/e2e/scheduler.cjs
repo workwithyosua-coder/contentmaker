@@ -74,7 +74,7 @@ const PROP_PNG = (() => {
 // the 4-platform caption pack Gemini writes (viralCaptions.ts checks every field against its platform rule)
 const PACK = {
   youtubeTitle: 'Rendang Diblender Jadi Jus? Ocu Langsung Ngamuk',
-  youtubeDescription: 'Jus rendang lagi viral. Uco dan Ocu bahas rendang diblender dan resep rendang viral.',
+  youtubeDescription: 'Jus rendang lagi viral, tapi enak nggak sih?\n\nUco dan Ocu bahas rendang diblender dan resep rendang viral.\n\nLo tim rendang asli atau tim jus rendang? Tulis di komentar.',
   youtubeHashtags: ['JusRendang', 'RendangDiblender', 'ResepRendangViral'],
   instagramHook: 'Kirim ke temen yang doyan rendang diblender tiap lebaran.',
   instagramTakeaway: 'Rendang dimasak berjam-jam, diblender cuma 10 detik.',
@@ -272,6 +272,7 @@ const step = async (...args) =>
   check('viral: the brief, pinned comment and readiness are stored with the captions (no new column)', vc.c.viral?.sendTarget === 'temen yang doyan rendang diblender tiap lebaran' && ['contrarian_open', 'specific_number_stake', 'mid_conflict_accusation', 'myth_reversal'].includes(vc.c.viral.hookArchetype) && vc.c.viral.readiness?.score >= 80 && vc.c.viral.pinnedComment === PACK.pinnedComment, JSON.stringify(vc.c.viral));
   check('captions: the Gemini pack, YouTube title ≤ 60 with #Shorts first in the hashtags, IG DM line, TikTok pinned comment', vc.c.youtube.title === PACK.youtubeTitle && vc.c.youtube.title.length <= 60 && vc.c.youtube.hashtags[0] === 'Shorts' && /^Kirim ke /.test(vc.c.instagram.hook) && vc.c.tiktok.pinned_comment === PACK.pinnedComment && vc.c.facebook.description.startsWith(PACK.facebookDebate), JSON.stringify({ yt: vc.c.youtube.title, ig: vc.c.instagram.hook }));
   const runLog = (await sql`SELECT feedback FROM scripts WHERE project_id = ${slot.episode_id}`)[0].feedback;
+  check('captions: the YouTube description is a one-line hook, the body, then the comment question, no hashtags inside', vc.c.youtube.description === PACK.youtubeDescription && vc.c.youtube.description.split('\n\n').length === 3 && !/#/.test(vc.c.youtube.description), JSON.stringify(vc.c.youtube.description));
   check('run log: the Viral Readiness score and the caption pack source', /Viral readiness \d+\/100: hook_stop_power (pass|weak)/.test(runLog) && /Captions: Gemini 4-platform pack, every field within its platform rule/.test(runLog), runLog.slice(-300));
   const [p] = await sql`SELECT title, video_style, voice_provider, status, platform_captions IS NOT NULL AS caps FROM content_projects WHERE id = ${slot.episode_id}`;
   const [{ format }] = await sql`SELECT format FROM episode_queue WHERE id = ${target}`;

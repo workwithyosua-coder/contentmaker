@@ -3,10 +3,11 @@ import { Img, interpolate, spring, useVideoConfig } from "remotion";
 import { propFile } from "../assets";
 import { assetSrc } from "../assets/src";
 import { brainChips, cardHeader, type BeatStat, type Overlay } from "../beats";
+import { CATEGORY_ACCENT, type CardCategory } from "../conceptCards";
 import { HEAVY, MONO, textWidth } from "../cast/CueShared";
 import { pngPropByName } from "../props/library";
 import { PROP_SHADOW, PROP_SPRING, type Box } from "./PropStage";
-import { TAKEOVER_STEPS, badgeMaxScale, badgeRect, badgeScale, countUp, statCardText, takeoverTimeline } from "./motion";
+import { THOUGHT_TEXT, TAKEOVER_STEPS, badgeMaxScale, badgeRect, badgeScale, countUp, statCardText, takeoverTimeline } from "./motion";
 export { statWrap } from "./motion";
 
 // The open "visual stage" beside or above the speaker: floating kinetic text, callout labels on a PNG prop, explainer
@@ -187,12 +188,19 @@ function Callouts({ rect, col, mode, ids, prop, k, frame, reduced, driftY }: { r
  * concept) the graph's bars rise and its wave settles, or the brain pulses (with the named chemical floating up);
  * without, it is a clean text badge of the line's headline: no generic graph, no invented brain chemicals.
  */
-export function ExplainerCard({ kind, title, graphic = false, box, frame, reduced, duration = 90 }: { kind: Overlay; title: string; graphic?: boolean; box: Box; frame: number; reduced: boolean; duration?: number }) {
+export function ExplainerCard({ kind, title, graphic = false, category = "psychology", box, frame, reduced, duration = 90 }: { kind: Overlay; title: string; graphic?: boolean; category?: CardCategory; box: Box; frame: number; reduced: boolean; duration?: number }) {
   const { fps } = useVideoConfig();
   const k = STAGE_INK;
   const pop = reduced ? 1 : spring({ frame: frame - 8, fps, config: { mass: 0.6, damping: 12, stiffness: 190 } });
   if (pop <= 0.01) return null;
   const barH = 58;
+  const full = cardHeader(kind, graphic ? title : "", graphic, category);
+  // the title shrinks (30 down to 20 px) to fit beside the label (mono 24 px: ~16.4 px a letter with its spacing);
+  // when it can't fit even at 20 px it is left out: the red stamp above already says it
+  const titleRoom = box.w - 12 - 32 - 12 - full[0].length * 16.4;
+  const fitted = full[1] ? Math.min(30, Math.floor((30 * titleRoom) / Math.max(1, textWidth(full[1], 30)))) : 30;
+  const header = fitted >= 20 ? full : full.slice(0, 1);
+  const titleSize = fitted;
   return (
     <div
       style={{
@@ -212,13 +220,13 @@ export function ExplainerCard({ kind, title, graphic = false, box, frame, reduce
       }}
     >
       <div style={{ height: barH, display: "flex", alignItems: "center", gap: 12, padding: "0 16px", background: INK, borderBottom: `3px solid ${k.line}` }}>
-        {cardHeader(kind, graphic ? title : "", graphic).map((t, i) =>
+        {header.map((t, i) =>
           i === 0 ? (
-            <span key={t} data-card-label style={{ fontFamily: MONO, fontWeight: 700, fontSize: 24, color: "#FFE600", letterSpacing: 2 }}>
+            <span key={t} data-card-label style={{ fontFamily: MONO, fontWeight: 700, fontSize: 24, color: "#FFE600", letterSpacing: 2, whiteSpace: "nowrap" }}>
               {t}
             </span>
           ) : (
-            <span key={t} data-card-title style={{ fontFamily: HEAVY, fontWeight: 900, fontSize: 30, color: "#FFFFFF", whiteSpace: "nowrap" }}>
+            <span key={t} data-card-title style={{ fontFamily: HEAVY, fontWeight: 900, fontSize: titleSize, color: "#FFFFFF", whiteSpace: "nowrap" }}>
               {t}
             </span>
           ),
@@ -228,8 +236,10 @@ export function ExplainerCard({ kind, title, graphic = false, box, frame, reduce
         <svg viewBox={`0 0 ${box.w} ${box.h - barH}`} width="100%" height={box.h - barH} aria-hidden style={{ display: "block" }}>
           {kind === "wave-graph" ? (
             <WaveGraph w={box.w} h={box.h - barH - 12} k={k} frame={frame} reduced={reduced} mid={Math.max(30, duration / 2)} />
-          ) : (
+          ) : category === "psychology" ? (
             <BrainBadge w={box.w} h={box.h - barH - 12} frame={frame} reduced={reduced} mid={Math.max(30, duration / 2)} title={title} />
+          ) : (
+            <ConceptIcon category={category} w={box.w} h={box.h - barH - 12} frame={frame} reduced={reduced} mid={Math.max(30, duration / 2)} />
           )}
         </svg>
       ) : (
@@ -274,6 +284,126 @@ function WaveGraph({ w, h, k, frame, reduced, mid: beatMid }: { w: number; h: nu
       <line x1={pad} y1={10} x2={pad} y2={h} stroke={axis} strokeWidth={4} />
       <path d={choppy} fill="none" stroke={k.hot} strokeWidth={5} strokeLinejoin="round" opacity={1 - 0.6 * settle} />
       <path d={smooth} fill="none" stroke="#2A6F7B" strokeWidth={8} strokeLinecap="round" strokeLinejoin="round" />
+    </g>
+  );
+}
+
+/**
+ * The concept card's icon for a non-psychology topic: bold ink outlines, one accent fill per category, no text or
+ * numbers. finance: a coin stack and a blank receipt; data: rising bars with a trend arrow; health: a shield with a
+ * pulse line; law_work: a balance scale over a briefcase; tech_scam: a warning triangle over a padlock. Each settles
+ * in with a pop, then keeps a gentle beat-long motion (coins drop, bars grow, the pulse runs, the scale tips, the
+ * warning blinks).
+ */
+function ConceptIcon({ category, w, h, frame, reduced, mid }: { category: Exclude<CardCategory, "psychology">; w: number; h: number; frame: number; reduced: boolean; mid: number }) {
+  const r = Math.min(w * 0.3, h * 0.42);
+  const cx = w / 2;
+  const cy = h / 2 + 18;
+  const fill = CATEGORY_ACCENT[category];
+  const sw = 6;
+  const grow = reduced ? 1 : interpolate(frame, [10, Math.max(24, mid)], [0, 1], { ...clamp, easing: (x: number) => 1 - Math.pow(1 - x, 3) });
+  const wobble = reduced ? 0 : Math.sin(frame / 10);
+  const common = { stroke: INK, strokeWidth: sw, strokeLinejoin: "round" as const, strokeLinecap: "round" as const };
+  let body: React.ReactNode = null;
+  if (category === "finance") {
+    // a blank receipt (plain lines, no numbers) behind a coin stack; coins drop in one by one
+    const coins = [0, 1, 2, 3];
+    body = (
+      <g>
+        <g transform={`rotate(${-8 + wobble * 2} ${-r * 0.45} 0)`}>
+          <path d={`M${-r * 0.95} ${-r * 0.85} H${-r * 0.05} V${r * 0.7} l${-r * 0.15} ${r * 0.1} l${-r * 0.15} ${-r * 0.1} l${-r * 0.15} ${r * 0.1} l${-r * 0.15} ${-r * 0.1} l${-r * 0.15} ${r * 0.1} l${-r * 0.15} ${-r * 0.1} Z`} fill="#FFFFFF" {...common} />
+          {[0, 1, 2, 3].map((i) => (
+            <line key={i} x1={-r * 0.8} y1={-r * 0.6 + i * r * 0.32} x2={-r * (i % 2 ? 0.35 : 0.2)} y2={-r * 0.6 + i * r * 0.32} stroke={INK} strokeWidth={5} strokeLinecap="round" opacity={0.7} />
+          ))}
+        </g>
+        {coins.map((i) => {
+          const t = reduced ? 1 : interpolate(frame, [12 + i * 6, 22 + i * 6], [0, 1], { ...clamp, easing: (x: number) => 1 - Math.pow(1 - x, 2) });
+          const y = r * 0.72 - i * r * 0.26 - (1 - t) * r * 1.2;
+          return (
+            <g key={i} opacity={t > 0 ? 1 : 0}>
+              <rect x={r * 0.05} y={y - r * 0.16} width={r * 0.9} height={r * 0.24} rx={r * 0.12} fill={fill} {...common} />
+              <ellipse cx={r * 0.5} cy={y - r * 0.16} rx={r * 0.45} ry={r * 0.12} fill={fill} {...common} />
+            </g>
+          );
+        })}
+      </g>
+    );
+  } else if (category === "data") {
+    // three bars rising left to right, then a trend arrow over them
+    const bars = [0.35, 0.6, 0.95];
+    const arrow = reduced ? 1 : interpolate(frame, [Math.max(24, mid * 0.6), Math.max(34, mid)], [0, 1], clamp);
+    body = (
+      <g>
+        <line x1={-r} y1={r * 0.85} x2={r} y2={r * 0.85} {...common} />
+        {bars.map((b, i) => {
+          const bh = r * 1.5 * b * grow * (1 + (reduced || frame < mid ? 0 : Math.sin((frame - mid) / 9 + i) * 0.03));
+          return <rect key={i} x={-r * 0.85 + i * r * 0.62} y={r * 0.85 - bh} width={r * 0.42} height={bh} fill={fill} {...common} />;
+        })}
+        <g opacity={arrow}>
+          <path d={`M${-r * 0.9} ${r * 0.1} L${-r * 0.2} ${-r * 0.3} L${r * 0.15} ${-r * 0.05} L${r * 0.85} ${-r * 0.75}`} fill="none" stroke="#D9381E" strokeWidth={10} strokeLinecap="round" strokeLinejoin="round" />
+          <path d={`M${r * 0.5} ${-r * 0.8} L${r * 0.92} ${-r * 0.82} L${r * 0.88} ${-r * 0.42}`} fill="none" stroke="#D9381E" strokeWidth={10} strokeLinecap="round" strokeLinejoin="round" />
+        </g>
+      </g>
+    );
+  } else if (category === "health") {
+    // a shield with a heartbeat line that keeps running across it
+    const run = reduced ? 1 : ((frame % 40) / 40) * 1.4;
+    const pulse = `M${-r * 0.62} 0 H${-r * 0.25} L${-r * 0.12} ${-r * 0.35} L${r * 0.05} ${r * 0.32} L${r * 0.2} ${-r * 0.12} L${r * 0.28} 0 H${r * 0.62}`;
+    body = (
+      <g transform={`scale(${0.85 + 0.15 * grow})`}>
+        <path d={`M0 ${-r} C${r * 0.45} ${-r * 0.75} ${r * 0.75} ${-r * 0.8} ${r * 0.85} ${-r * 0.8} C${r * 0.9} ${r * 0.1} ${r * 0.55} ${r * 0.7} 0 ${r} C${-r * 0.55} ${r * 0.7} ${-r * 0.9} ${r * 0.1} ${-r * 0.85} ${-r * 0.8} C${-r * 0.75} ${-r * 0.8} ${-r * 0.45} ${-r * 0.75} 0 ${-r} Z`} fill={fill} {...common} />
+        <path d={pulse} fill="none" stroke="#FFFFFF" strokeWidth={16} strokeLinecap="round" strokeLinejoin="round" />
+        <path d={pulse} fill="none" stroke={INK} strokeWidth={8} strokeLinecap="round" strokeLinejoin="round" pathLength={1} strokeDasharray="1 1" strokeDashoffset={reduced ? 0 : 1 - Math.min(1, run)} />
+      </g>
+    );
+  } else if (category === "law_work") {
+    // a balance scale that tips and settles, over a briefcase
+    const tilt = reduced ? 0 : 10 * Math.sin(frame / 14) * (1 - 0.6 * grow);
+    const pan = (side: -1 | 1) => {
+      const x = side * r * 0.7;
+      const y = -r * 0.45 + side * Math.tan((tilt * Math.PI) / 180) * r * 0.7;
+      return (
+        <g key={side}>
+          <line x1={x} y1={y} x2={x - r * 0.22} y2={y + r * 0.4} stroke={INK} strokeWidth={4} />
+          <line x1={x} y1={y} x2={x + r * 0.22} y2={y + r * 0.4} stroke={INK} strokeWidth={4} />
+          <path d={`M${x - r * 0.3} ${y + r * 0.4} H${x + r * 0.3} A${r * 0.3} ${r * 0.18} 0 0 1 ${x - r * 0.3} ${y + r * 0.4} Z`} fill={fill} {...common} />
+        </g>
+      );
+    };
+    body = (
+      <g>
+        <rect x={-r * 0.55} y={r * 0.4} width={r * 1.1} height={r * 0.6} rx={r * 0.08} fill="#8B5E3C" {...common} />
+        <path d={`M${-r * 0.2} ${r * 0.4} V${r * 0.28} H${r * 0.2} V${r * 0.4}`} fill="none" {...common} />
+        <line x1={-r * 0.55} y1={r * 0.62} x2={r * 0.55} y2={r * 0.62} stroke={INK} strokeWidth={4} />
+        <line x1={0} y1={-r * 0.85} x2={0} y2={r * 0.4} {...common} />
+        <g transform={`rotate(${tilt})`}>
+          <line x1={-r * 0.75} y1={-r * 0.45} x2={r * 0.75} y2={-r * 0.45} {...common} />
+        </g>
+        {pan(-1)}
+        {pan(1)}
+        <circle cx={0} cy={-r * 0.88} r={r * 0.1} fill={fill} {...common} />
+      </g>
+    );
+  } else {
+    // tech_scam: a padlock under a blinking warning triangle (an exclamation mark, no words)
+    const blink = reduced ? 1 : frame % 30 < 20 ? 1 : 0.55;
+    body = (
+      <g>
+        <path d={`M${-r * 0.32} ${r * 0.05} V${-r * 0.2} A${r * 0.32} ${r * 0.32} 0 0 1 ${r * 0.32} ${-r * 0.2} V${r * 0.05}`} fill="none" stroke={INK} strokeWidth={14} strokeLinecap="round" />
+        <rect x={-r * 0.55} y={r * 0.05} width={r * 1.1} height={r * 0.85} rx={r * 0.12} fill="#E5E7EB" {...common} />
+        <circle cx={0} cy={r * 0.4} r={r * 0.1} fill={INK} />
+        <rect x={-r * 0.04} y={r * 0.42} width={r * 0.08} height={r * 0.25} fill={INK} />
+        <g transform={`translate(${r * 0.55} ${-r * 0.45}) scale(${0.6 + 0.4 * grow})`} opacity={blink}>
+          <path d={`M0 ${-r * 0.5} L${r * 0.5} ${r * 0.38} H${-r * 0.5} Z`} fill={fill} {...common} />
+          <line x1={0} y1={-r * 0.2} x2={0} y2={r * 0.1} stroke={INK} strokeWidth={9} strokeLinecap="round" />
+          <circle cx={0} cy={r * 0.24} r={6} fill={INK} />
+        </g>
+      </g>
+    );
+  }
+  return (
+    <g data-card-icon={category} transform={`translate(${cx} ${cy})`}>
+      {body}
     </g>
   );
 }
@@ -350,7 +480,24 @@ function BrainBadge({ w, h, frame, reduced, mid, title }: { w: number; h: number
  * A comic thought cloud over `box`, with three puffs trailing to `toward` (the thinker's head) and the line's prop
  * inset inside, or, when the line has none, its 2–4 word thought caption in italics (never a bare "…").
  */
-export function ThoughtBubble({ box, toward, frame, reduced, caption, children }: { box: Box; toward: { x: number; y: number }; frame: number; reduced: boolean; caption?: string | null; children?: React.ReactNode }) {
+export function ThoughtBubble({
+  box,
+  toward,
+  frame,
+  reduced,
+  caption,
+  text,
+  children,
+}: {
+  box: Box;
+  toward: { x: number; y: number };
+  frame: number;
+  reduced: boolean;
+  caption?: string | null;
+  /** a text-only thought: the caption's lines at their fitted size (motion.ts textThoughtBubble) */
+  text?: { size: number; lines: string[] } | null;
+  children?: React.ReactNode;
+}) {
   const { fps } = useVideoConfig();
   const pop = reduced ? 1 : spring({ frame: frame - 4, fps, config: { mass: 0.6, damping: 12, stiffness: 160 } });
   const bob = reduced ? 0 : Math.sin(frame / 14) * 5;
@@ -390,6 +537,20 @@ export function ThoughtBubble({ box, toward, frame, reduced, caption, children }
           <ellipse cx={cx} cy={cy} rx={rx * 0.86} ry={ry * 0.84} fill={fill} />
         </g>
       </svg>
+      {!children && text ? (
+        // the caption fills the cloud: 56-46 px bold italic ink, 1-3 centred lines, scaled with the cloud's pop
+        <div
+          data-thought-caption
+          data-size={text.size}
+          style={{ position: "absolute", left: box.x, top: box.y, width: box.w, height: box.h, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", transform: `scale(${s})`, transformOrigin: `${cx - box.x}px ${cy - box.y}px` }}
+        >
+          {text.lines.map((l, i) => (
+            <div key={i} style={{ fontFamily: HEAVY, fontWeight: 900, fontStyle: "italic", fontSize: text.size, lineHeight: THOUGHT_TEXT.lineHeight, color: stroke, textAlign: "center", whiteSpace: "nowrap" }}>
+              {l}
+            </div>
+          ))}
+        </div>
+      ) : (
       <div style={{ position: "absolute", left: cx - rx * 0.62 * s, top: cy - ry * 0.6 * s, width: rx * 1.24 * s, height: ry * 1.2 * s, display: "flex", alignItems: "center", justifyContent: "center" }}>
         {children ?? (
           <span data-thought-caption style={{ fontFamily: HEAVY, fontWeight: 900, fontStyle: "italic", fontSize: Math.min(64, (rx * 1.1 * s) / Math.max(4, (caption ?? "HMM").length * 0.5)), lineHeight: 1.05, color: stroke, textAlign: "center", padding: "0 8px" }}>
@@ -397,6 +558,7 @@ export function ThoughtBubble({ box, toward, frame, reduced, caption, children }
           </span>
         )}
       </div>
+      )}
     </div>
   );
 }

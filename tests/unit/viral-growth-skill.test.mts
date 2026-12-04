@@ -216,7 +216,7 @@ test("the scheduler rotates the archetype from stored episodes, gates on the har
   const src = read("src/lib/scheduler-server.ts");
   assert.match(src, /SELECT platform_captions->'viral'->>'hookArchetype' AS a FROM content_projects/);
   assert.match(src, /const archetype = paced \? pickHookArchetype\(recentHooks\) : null;/);
-  assert.match(src, /viral: archetype,\s*\}\),\s*showSchema\(paced\),/);
+  assert.match(src, /viral: archetype,\s*concepts: \{ target: targetConcepts, recent: recentConcepts \},\s*\}\),\s*showSchema\(paced\),/);
   assert.match(src, /normalizeBrief\(draft\.viral, \{ archetype, format, topic: seed \}\)/);
   assert.match(src, /lines\.at\(-1\) === CTA_LINE \? ctaFor\(vb\.brief\.sendTarget\) : null/, "a stock outro becomes the send-target CTA when it fits");
   assert.match(src, /\.\.\.\(d\.brief \? \[\.\.\.d\.briefProblems, \.\.\.viralReadiness\(lines, d\.brief, \{ format \}\)\.hardProblems\] : \[\]\),/);
@@ -262,7 +262,7 @@ test("the rule-based pack (zero-AI mode): YouTube <= 60 characters, Instagram DM
 test("Gemini's pack is used field by field; a field that breaks its platform rule falls back to the rule-based one, with the reason", () => {
   const great = {
     youtubeTitle: "Antibiotik Buat Flu? Ini Kenapa Malah Lama Sembuh",
-    youtubeDescription: "Flu itu virus. Uco dan Ocu bahas antibiotik untuk flu dan resistensi antibiotik.",
+    youtubeDescription: "Flu itu virus, terus kenapa lo minum antibiotik?\n\nUco dan Ocu bahas antibiotik untuk flu dan resistensi antibiotik.\n\nLo tim langsung antibiotik atau tim istirahat aja? Tulis di komentar.",
     youtubeHashtags: ["#AntibiotikUntukFlu", "Flu", "ResistensiAntibiotik"],
     instagramHook: "Kirim ke temen yang tiap flu langsung minum antibiotik.",
     instagramTakeaway: "Antibiotik nggak mempan buat virus flu.",
@@ -280,6 +280,7 @@ test("Gemini's pack is used field by field; a field that breaks its platform rul
   assert.equal(ok.captions.tiktok.pinned_comment, great.pinnedComment);
   assert.equal(ok.captions.facebook.description.split("\n")[0], great.facebookDebate);
   assert.deepEqual(packProblems(ok.captions, { keywords: BRIEF.searchKeywords, sendTarget: BRIEF.sendTarget }), []);
+  assert.equal(ok.captions.youtube.description, great.youtubeDescription, "a complete description is kept word for word");
   const broken = mergeCaptionPack(
     {
       ...great,
@@ -298,7 +299,7 @@ test("Gemini's pack is used field by field; a field that breaks its platform rul
   assert.match(f, /TikTok caption carries 0 search keyword\(s\) and no question/);
   assert.match(f, /pinned comment 200 characters/);
   assert.match(f, /Facebook line 1 not a binary debate question/);
-  assert.match(f, /YouTube hashtags: fewer than 3 usable/);
+  assert.match(f, /YouTube hashtags: fewer than 3 topic tags after #Shorts/);
   assert.deepEqual(packProblems(broken.captions, { keywords: BRIEF.searchKeywords, sendTarget: BRIEF.sendTarget }), [], "the merged pack still meets every rule");
   assert.deepEqual(mergeCaptionPack(null, INPUT).captions.instagram, viralPack(INPUT).instagram, "nothing usable: the rule-based pack");
   // the scheduler (and "Approve script & write captions") asks Gemini, and falls back to the rule-based pack when the

@@ -49,13 +49,13 @@ export const YT_TITLE_MAX = 60;
  * Short anyway): #Shorts leads the description hashtags instead.
  */
 export function youtubeTitle(c: PlatformCaptions["youtube"]) {
-  return clipWords(c.title.replace(/#shorts/gi, ""), YT_TITLE_MAX);
+  return clipWords(c.title.replace(/#[\p{L}\p{N}_]+/gu, " ").replace(/\s+/g, " ").trim(), YT_TITLE_MAX);
 }
 
-/** The YouTube description hashtags: #Shorts first, then the topic tags, 5 at most. */
+/** The YouTube description hashtags, at the end: #Shorts first, then up to 5 topic tags. */
 export function youtubeHashtags(c: PlatformCaptions["youtube"]): string[] {
   const rest = (c.hashtags ?? []).map((t) => t.replace(/^#/, "").replace(/\s+/g, "")).filter((t) => t && t.toLowerCase() !== "shorts");
-  return ["Shorts", ...new Set(rest)].slice(0, 5);
+  return ["Shorts", ...new Set(rest)].slice(0, 6);
 }
 
 /** The text each platform receives (before any manual edit in the publish panel). */
