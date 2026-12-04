@@ -2,6 +2,8 @@
 // schema Gemini writes to, the checks a script must pass (a short or flat script is retried once with stricter
 // instructions), the outro CTA, and the episode's fresh prop specs. Pure code: no database, no network, no AI.
 import type { ManualLine } from "./manualScriptParser";
+import { CARD_CATEGORIES } from "../../video/src/conceptCards";
+import { conceptBlock, recentConceptsBlock, type Concept } from "./concepts";
 import { cleanHandle } from "./voice/phonetic";
 import { SFX_NAMES, STAT_SUBLINE_MAX, type EpisodeFormat, cleanCalloutText } from "./scheduler";
 import { CTA_MAX_SECONDS, CTA_MAX_WORDS, SHARE_TRIGGER, VIRAL_SCHEMA, viralPromptBlock, type HookArchetype } from "./viralGrowthSkill";
@@ -134,6 +136,7 @@ export const SHOW_SCHEMA = {
           layout: { type: "STRING", enum: ["standard", "takeover"] },
           statCard: S("Untuk takeover: 'ANGKA/FAKTA | PENJELASAN SINGKAT' (penjelasan maksimal 42 karakter), selain itu kosong"),
           explainerCard: { type: "STRING", enum: ["none", "brain-badge", "wave-graph"] },
+          cardCategory: { type: "STRING", enum: [...CARD_CATEGORIES], description: "Kategori konsep di explainerCard (ikon kartunya): psychology, finance, data, health, law_work, tech_scam" },
           sfx: { type: "ARRAY", items: { type: "STRING", enum: [...SFX_NAMES] } },
           prop: S("slug dari propSpecs, atau none"),
           kicker: S("Label di atas headline, huruf besar, maks 2 kata"),
@@ -180,12 +183,14 @@ export function showBiblePrompt(p: {
   product?: { name: string; category: string; problem_angle: string; price_idr: number } | null;
   /** Comedy Debate / Koran Kinetik: the hook archetype the rotation assigned (adds the viral blueprint and brief) */
   viral?: HookArchetype | null;
+  /** the concept the topic names (Ocu must say exactly it) and the recent episodes' concepts (not to repeat) */
+  concepts?: { target: Concept[]; recent: string[] } | null;
 }): string {
   const range = lineRange(p.format);
   const f = { ...FORMAT_SPEC[p.format], lines: range };
   return `Kamu head writer "Uco & Ocu", serial komedi video vertikal berbahasa Indonesia. Tulis SATU episode format ${p.label} (${f.seconds} detik).
 ${p.brief}
-Topik: ${p.seed}
+Topik: ${p.seed}${p.concepts ? `${conceptBlock(p.concepts.target)}${recentConceptsBlock(p.concepts.recent, p.concepts.target)}` : ""}
 
 KARAKTER
 - Uco: heboh, optimis, gampang ngegas, sering jadi contoh kebiasaan buruk. Pose: triumphant, defensive, shocked, angry, phone, thought.
@@ -204,7 +209,8 @@ STRUKTUR (wajib)
 - RITME PING-PONG: Uco dan Ocu bergantian. DILARANG 3 baris berturut-turut dari pembicara yang sama; 2 berturut-turut hanya kalau baris kedua adalah takeover stat card.
 - Minimal ${MIN_INTERJECTIONS} interjeksi kilat (3-7 kata, sekitar 1-2 detik), mis. "Hah, serius lo?!", "Uap pala lo peyang!", "Bentar, bentar dulu!", diselipkan di antara baris 8-13 kata.
 - layout "takeover" + statCard "ANGKA | PENJELASAN" untuk angka kunci: ${f.takeovers[0]}-${f.takeovers[1]} baris. PENJELASAN maksimal ${STAT_SUBLINE_MAX} karakter, padat (mis. "9,9 JUTA | GEN Z NEET DI INDONESIA", bukan kalimat panjang).${f.explainer ? `\n- Minimal ${f.explainer} baris sains / psikologi dengan explainerCard.` : ""}
-- explainerCard: "brain-badge" HANYA kalau baris itu menyebut konsep psikologi ber-NAMA (bias konfirmasi, dopamin, sunk cost, efek Dunning-Kruger), "wave-graph" HANYA untuk data yang memang berupa grafik / tren. Poin umum tanpa konsep ber-nama: explainerCard "none".
+- explainerCard: "brain-badge" HANYA kalau baris itu menyebut konsep ber-NAMA (bias konfirmasi, dopamin, sunk cost, bunga majemuk, phishing, resistensi insulin), "wave-graph" HANYA untuk data yang memang berupa grafik / tren. Poin umum tanpa konsep ber-nama: explainerCard "none".
+- cardCategory (wajib kalau ada explainerCard) = topik konsepnya, bukan selalu otak: "psychology" (bias, emosi, dopamin), "finance" (uang, utang, cicilan, investasi), "data" (survei, persen, tren), "health" (tubuh, obat, tidur, makanan), "law_work" (hukum, aturan, kantor, kontrak), "tech_scam" (penipuan online, akun, OTP, hoaks). Ikon otak HANYA untuk "psychology".
 
 SUARA
 - Panggil Uco selalu "Uco", JANGAN PERNAH disingkat "Co" (terdengar seperti "cok").
@@ -218,7 +224,7 @@ SUARA
 ARAHAN VISUAL (jangan ada yang kosong)
 - Setiap baris: pose, shot (solo-uco / solo-ocu untuk pembicara, closeup-punch untuk punchline, two-shot kalau keduanya bereaksi; maksimal 3 baris berurutan dengan shot sama), sfx (boleh kosong: efek suara dipasang otomatis, hanya stamp saat stat card takeover muncul dan pop saat prop baru muncul).
 - callout 2-4 kata HURUF BESAR (MAKSIMAL 4 kata, lebih dari itu = gagal) di setiap beat penekanan (hook, angka, punchline, CTA), minimal 5 baris.
-- propSpecs: 2-3 objek KHUSUS episode ini (mis. untuk skincare: botol serum mahal, struk belanja). Setiap prompt: satu objek tunggal, bahasa Inggris, tanpa teks kecuali diminta. Pasang slug-nya di field prop pada baris yang membahas objek itu, termasuk baris inspecting (Ocu memeriksa objeknya). Baris thought hanya memakai prop kalau objek itu memang yang sedang dipikirkan tokoh di baris itu (mis. saldo ATM Uco, bukan kopi Ocu dari baris sebelumnya); kalau tidak, prop "none" dan gelembungnya menampilkan 2-4 kata.
+- propSpecs: 2-3 objek KHUSUS episode ini (mis. untuk skincare: botol serum mahal, struk belanja). Setiap prompt: satu objek tunggal, bahasa Inggris, gambar ikonik TANPA tulisan sama sekali: tanpa huruf, angka, logo, label, struk/kuitansi bertulisan, atau grafik berlabel (struk = kertas panjang dengan garis-garis kosong; grafik = batang tanpa angka). Angka dan teks hanya boleh di statCard dan callout. Pasang slug-nya di field prop pada baris yang membahas objek itu, termasuk baris inspecting (Ocu memeriksa objeknya). Baris thought hanya memakai prop kalau objek itu memang yang sedang dipikirkan tokoh di baris itu (mis. saldo ATM Uco, bukan kopi Ocu dari baris sebelumnya); kalau tidak, prop "none" dan gelembungnya menampilkan 2-4 kata.
 - Minimal 75% baris punya sesuatu di layar selain karakter: prop, callout, explainerCard atau statCard. Jangan ada dua baris berturut-turut yang kosong.
 ${p.viral && p.format !== "affiliate" ? `${viralPromptBlock(p.viral)}\n` : ""}${
     p.strict?.length
@@ -354,9 +360,30 @@ export function withCta(draft: ManualLine[], format?: EpisodeFormat): ManualLine
 
 // ------------------------------------------------------------------ fresh props
 export type PropSpec = { slug: string; prompt: string };
-/** Added to every prop prompt: the Uco & Ocu art style on a flat white background (cut out afterwards). */
+/**
+ * Added to every prop prompt: the Uco & Ocu art style on a flat white background (cut out afterwards), and never any
+ * writing. The image model garbles text (a receipt came back reading "BASC SALSBY", "001E", "-100"), so a prop is a
+ * pure, bold-ink icon: every real number and word in an episode is drawn by Remotion (stat cards, callout stamps).
+ */
 export const PROP_STYLE =
-  "Single object only, bold black ink outlines, flat cel shading with one shadow tone, saturated comic colors, in the same hand-drawn comic style as the reference images, centered with generous margin, on a pure flat #FFFFFF white background, no ground shadow, no text or labels unless the description asks for them.";
+  "Single object only, bold black ink outlines, flat cel shading with one shadow tone, saturated comic colors, in the same hand-drawn comic style as the reference images, centered with generous margin, on a pure flat #FFFFFF white background, no ground shadow. ABSOLUTELY NO TEXT: no letters, no words, no numbers, no digits, no prices, no logos, no brand names, no labels, no writing of any kind on the object or around it. Receipts, screens, signs, documents and packaging show only blank lines or plain shapes; charts are plain bars or a line with no axis labels or numbers. A pure iconic visual object.";
+
+/**
+ * A prop description cleaned of anything that would invite writing into the image: quoted words, amounts and
+ * numbers, and "showing / labeled / that says …" phrases. "a receipt showing \"Rp 35.000\" total" → "a receipt".
+ */
+export function textFreePropPrompt(prompt: string): string {
+  return prompt
+    .replace(/["'“”‘’][^"'“”‘’]*["'“”‘’]/g, " ")
+    .replace(/\b(?:with (?:the |a )?(?:words?|text|letters?|numbers?|digits?|labels?|captions?|prices?|amounts?|logos?|percentages?)|showing|that says|saying|reading|labell?ed|written|printed|displaying)\b[^,.;]*(?=[,.;]|$)/gi, " ")
+    .replace(/\b(?:rp|idr|usd|\$)\s*[\d.,]+\s*(?:k|rb|ribu|juta|jt|m)?\b/gi, " ")
+    .replace(/\b(?:with\s+)?\d[\d.,%]*\s*/gi, " ")
+    .replace(/\s+([,.;])/g, "$1")
+    .replace(/[,;]\s*[,;]+/g, ",")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,.;]+|[\s,;]+$/g, "")
+    .trim();
+}
 
 const kebab = (s: string) =>
   s

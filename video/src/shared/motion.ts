@@ -657,3 +657,70 @@ export const SOLO_LENS_PROP = { size: 240, dx: 70, dy: -40 } as const;
 export function lensHover(frame: number): { dy: number; scale: number } {
   return { dy: -6 * Math.sin(frame / 14), scale: 1.02 + 0.02 * Math.sin(frame / 9) };
 }
+
+// ------------------------------------------------------------------ text-only thought bubbles
+/**
+ * A thought bubble without a prop holds only its 2-6 word caption, so the caption fills the cloud: 56 px down to 46 px
+ * Montserrat 900 italic, 1-3 lines, line height 1.12, each line inside the cloud's inner ellipse at its own row (a
+ * phone at 390 px shows the 1080 canvas at 0.36x, so 46 px reads as ~17 px). A prop bubble keeps its prop layout.
+ */
+export const THOUGHT_TEXT = { maxSize: 56, minSize: 46, lineHeight: 1.12, maxLines: 3, maxW: 440, pad: 12 } as const;
+
+/** The white inside a w × h cloud: ThoughtBubble's 0.86 × rx / 0.84 × ry ellipse plus its ring of bumps (centred at
+ *  0.8 × the radius, 0.34-0.44 × the radius big), which keep it white out to ~0.95 × rx and ~0.92 × ry all round. */
+const cloudInner = (w: number, h: number) => ({ rx: (w / 2) * 0.95, ry: (h / 2) * 0.92 });
+
+/**
+ * The largest size, from 56 px down to `minSize`, at which the caption wraps into at most 3 lines that each fit
+ * the cloud's ellipse where that line sits (italic overhang and padding included). Null when nothing fits.
+ */
+export function fitThoughtText(caption: string, w: number, h: number, minSize: number = THOUGHT_TEXT.minSize): { size: number; lines: string[] } | null {
+  const { rx, ry } = cloudInner(w, h);
+  for (let size = THOUGHT_TEXT.maxSize; size >= minSize; size -= 2) {
+    const lh = size * THOUGHT_TEXT.lineHeight;
+    const slant = size * 0.12;
+    // greedy wrapping puts the longest line first, where the ellipse is narrowest: narrower wrap widths give more
+    // balanced breaks (e.g. "DOMPET GUE / MENANGIS / LAGI" → a wider middle line); the first that fits wins
+    for (let wrap = 2 * rx - 2 * THOUGHT_TEXT.pad - slant; wrap >= size * 2; wrap -= 12) {
+      const lines = wrapHeadline(caption, size, wrap);
+      if (lines.length > THOUGHT_TEXT.maxLines) break;
+      if (lines.length * lh > 2 * ry * 0.92) continue;
+      const top = -(lines.length * lh) / 2;
+      const fits = lines.every((l, i) => {
+        // the line's edge farther from the centre decides how wide the ellipse is there
+        const edge = Math.max(Math.abs(top + i * lh), Math.abs(top + (i + 1) * lh));
+        const half = rx * Math.sqrt(Math.max(0, 1 - (edge / ry) ** 2));
+        return textWidth(l, size) / 2 + slant / 2 + THOUGHT_TEXT.pad <= half;
+      });
+      if (fits) return { size, lines };
+    }
+  }
+  return null;
+}
+
+/**
+ * A text-only thought bubble: its caption at 56-46 px. When the stage box is too narrow for that (a long word), the
+ * cloud widens (to `maxW`: 440 px beside a solo face, 600 px over a two-shot's heads) and grows taller up to `maxH`,
+ * away from the thinker's face and inside the safe columns (x 60..940). Only a single 11+ letter word beside a solo
+ * face drops below 46 px.
+ */
+export function textThoughtBubble(
+  box: { x: number; y: number; w: number; h: number },
+  caption: string,
+  faceX: number,
+  { maxH = box.h + 80, maxW = THOUGHT_TEXT.maxW }: { maxH?: number; maxW?: number } = {},
+): { box: { x: number; y: number; w: number; h: number }; size: number; lines: string[] } {
+  const place = (w: number, h: number) => {
+    const centred = box.x < faceX && faceX < box.x + box.w;
+    const x = centred ? box.x - (w - box.w) / 2 : box.x + box.w / 2 > faceX ? box.x : box.x + box.w - w;
+    return { x: Math.round(Math.min(940 - w, Math.max(60, x))), y: box.y, w, h };
+  };
+  const size = (w: number) => Math.max(box.h, Math.min(maxH, Math.round(w * 0.9)));
+  for (let w = box.w; w <= Math.max(box.w, maxW); w += 20) {
+    const fit = fitThoughtText(caption, w, size(w));
+    if (fit) return { box: place(w, size(w)), ...fit };
+  }
+  const w = Math.max(box.w, maxW);
+  const fit = fitThoughtText(caption, w, size(w), 28) ?? { size: 28, lines: wrapHeadline(caption, 28, w * 0.6) };
+  return { box: place(w, size(w)), ...fit };
+}

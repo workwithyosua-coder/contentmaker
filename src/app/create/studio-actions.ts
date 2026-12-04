@@ -16,6 +16,7 @@ import { saveCaptions } from "@/lib/publish/approval";
 import { hookLine, manualCaptions } from "@/lib/publish/manualCaptions";
 import { getOwner } from "@/lib/queries";
 import { CAMERA_SHOTS, OVERLAYS, wantedPropImage } from "../../../video/src/beats";
+import { CARD_CATEGORIES } from "../../../video/src/conceptCards";
 import { styleById } from "../../../video/src/styles/registry";
 import type { StepResult } from "./actions";
 
@@ -78,6 +79,8 @@ const BeatLine = z
     camera_shot: z.enum(CAMERA_SHOTS.filter((c) => c !== "cta-stinger") as [string, ...string[]]).nullable(),
     prop_tag: z.union([slug, z.literal("none")]).nullable(),
     overlay: z.enum([...OVERLAYS, "none"] as [string, ...string[]]).nullable(),
+    // the concept card's category, carried over from the script (the beat table doesn't edit it)
+    card_category: z.enum(CARD_CATEGORIES).nullable().optional(),
     callouts: z.array(slug).max(3).nullable(),
     sfx: z.array(slug).max(4),
     kinetic_text: z.string().trim().max(48).nullable(),

@@ -97,8 +97,11 @@ a word from line 1, so a replay feels continuous and the loop counts as a rewatc
 The brief carries **3-5** natural search phrases (2-5 words, lower case) that people actually type into TikTok and
 YouTube Search. One master MP4, packaged per platform:
 
-- **YouTube Shorts**: a title of at most **60 characters**, keyword or curiosity first, no "#Shorts" in the title; a
-  1-2 sentence keyword-rich description; **3-5** hashtags with #Shorts first.
+- **YouTube Shorts**: a title of at most **60 characters**, keyword or curiosity first, no hashtags at all in the title;
+  a description of three parts: a one-line curiosity hook (at most **100 characters**), 1-2 keyword-rich sentences that
+  name the episode's concept exactly as Ocu says it, and a natural debate question for the comments ("Lo tim A atau tim
+  B? Tulis alasan lo di komentar."), with no hashtags inside the text; then #Shorts leading **3-5** Indonesian topic
+  hashtags at the very end. `repairYtDescription` fixes any draft to this layout, Gemini's and the rule-based one alike.
 - **Instagram Reels**: a first line of at most **80 characters** (above the "...more" fold) that is the DM share,
   "Kirim ke <send target>"; one takeaway sentence; **3-5** topical hashtags, no spam.
 - **TikTok**: a natural-language search caption carrying the search keywords and one low-friction comment question;

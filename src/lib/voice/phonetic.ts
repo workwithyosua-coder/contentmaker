@@ -64,10 +64,35 @@ export function applyOverrides(text: string, overrides: readonly PronunciationOv
  * Every occurrence is a whole word ("kayak Uco" too, not "Ucok").
  */
 export function ttsText(text: string, voice: "gemini" | "edge" | "base" = "base", overrides: readonly PronunciationOverride[] = []): string {
+  if (voice === "gemini") return geminiText(text, overrides);
   let out = applyOverrides(text, overrides).replace(ACRONYM_RX, (m) => ACRONYMS[m]);
   for (const [re, to] of RULES) out = out.replace(re, to);
-  if (voice === "gemini") out = out.replace(/\bU-co\b/g, "Ucho").replace(/\bOcu\b/gi, "Ochu");
   if (voice === "edge") out = out.replace(/\bU-co\b/g, "Uco");
+  return out.replace(/\s{2,}/g, " ").trim();
+}
+
+/** Indonesian suffixes glued to a name ("Uconya", "Oculah"): the name still gets its Gemini spelling. */
+const NAME_SUFFIX = "(?=(?:nya|lah|kah|pun|ku|mu)\\b)";
+const GEMINI_NAMES: [RegExp, string][] = [
+  [/\bU-co\b/g, "Ucho"],
+  [new RegExp(`\\bUco${NAME_SUFFIX}`, "gi"), "Ucho"],
+  [/\bOcu\b/gi, "Ochu"],
+  [new RegExp(`\\bOcu${NAME_SUFFIX}`, "gi"), "Ochu"],
+];
+
+/**
+ * Gemini's text: the owner's overrides first and kept as they are (an override always wins: no built-in rule touches
+ * its output), then the shared rules, then the names spelled the way Gemini says them in Indonesian ("Ucho" with a
+ * clean final "o", never "Uko" or "Ucok"; "Ochu", one soft word), suffixed forms included ("Uconya" → "Uchonya").
+ */
+function geminiText(text: string, overrides: readonly PronunciationOverride[]): string {
+  const kept: string[] = [];
+  // each override's output parked behind a private-use placeholder while the built-in rules run
+  let out = applyOverrides(text, overrides.map((o) => ({ term: o.term, spoken_as: `\uE000${kept.push(o.spoken_as.replace(/\s+/g, " ").trim()) - 1}\uE001` })));
+  out = out.replace(ACRONYM_RX, (m) => ACRONYMS[m]);
+  for (const [re, to] of RULES) out = out.replace(re, to);
+  for (const [re, to] of GEMINI_NAMES) out = out.replace(re, to);
+  out = out.replace(/\uE000(\d+)\uE001/g, (_, i) => kept[Number(i)] ?? "");
   return out.replace(/\s{2,}/g, " ").trim();
 }
 

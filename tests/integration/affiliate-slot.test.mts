@@ -65,7 +65,7 @@ const comedy = () => ({
 });
 const PACK = {
   youtubeTitle: "Es Batu Bau Bawang? Ini Biang Keroknya",
-  youtubeDescription: "Kenapa es batu bau bawang? Uco dan Ocu bahas freezer bau bawang dan cetakan es batu.",
+  youtubeDescription: "Kenapa es batu lo bau bawang?\n\nUco dan Ocu bahas freezer bau bawang dan cetakan es batu.\n\nLo tim tutup rapat atau tim cuek aja? Tulis di komentar.",
   youtubeHashtags: ["EsBatuBau", "FreezerBauBawang", "CetakanEsBatu"],
   instagramHook: "Kirim ke temen yang freezernya selalu bau bawang.",
   instagramTakeaway: "Molekul bau pindah ke air dingin di cetakan terbuka.",

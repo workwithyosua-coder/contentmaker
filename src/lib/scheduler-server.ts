@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { ManualLine } from "./manualScriptParser";
 import type { ProgressUpdate } from "./slotProgress";
-import { CTA_LINE, LEGACY_SHOW_DIRECTION, lineRange, PROP_STYLE, targetFor, showSchema, showDirection, dropProp, betterAttempt, episodePropName, mapPropSlugs, parsePropSpecs, showBibleProblems, showBiblePrompt, withCta, type PropSpec } from "./showBible";
+import { CTA_LINE, LEGACY_SHOW_DIRECTION, lineRange, PROP_STYLE, textFreePropPrompt, targetFor, showSchema, showDirection, dropProp, betterAttempt, episodePropName, mapPropSlugs, parsePropSpecs, showBibleProblems, showBiblePrompt, withCta, type PropSpec } from "./showBible";
 import manifest from "../../video/src/assets/assetManifest.json";
 import { db } from "./db";
 import { parseSeeds } from "./gemini-core";
@@ -12,6 +12,7 @@ import { hookLine } from "./publish/manualCaptions";
 import { saveCaptions } from "./publish/approval";
 import type { PlatformCaptions } from "./publish/captions";
 import { writeCaptionPack } from "./publish/gemini-captions";
+import { conceptProblems, recentConceptTerms, topicConcepts } from "./concepts";
 import { affiliateEnabled } from "./flags";
 import type { VoiceProvider } from "./voice/acting";
 import {
@@ -526,6 +527,20 @@ export async function tick(
 
 // ------------------------------------------------------------------ step 1: the script (Gemini, the Uco & Ocu Show Bible)
 /** Step 1: Gemini writes the script; the episode is created with it (approved, default captions, the schedule's voice). */
+/** The user's last 5 episodes as text for recentConceptTerms: topic, title and Ocu's lines (newest first). */
+async function recentEpisodeTexts(userId: string): Promise<{ title: string | null; topic: string | null; text: string | null }[]> {
+  return db()<{ title: string | null; topic: string | null; text: string | null }[]>`
+    SELECT s.title, d.prompt AS topic,
+      (SELECT string_agg(x->>'text', ' ') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.lines) = 'array' THEN s.lines ELSE '[]'::jsonb END) x
+        WHERE x->>'speaker' = 'ocu') AS text
+    FROM content_projects p
+    LEFT JOIN content_directions d ON d.id = p.direction_id
+    LEFT JOIN LATERAL (SELECT title, lines FROM scripts WHERE project_id = p.id ORDER BY version DESC LIMIT 1) s ON true
+    WHERE p.user_id = ${userId}
+    ORDER BY p.created_at DESC
+    LIMIT 5`;
+}
+
 export async function scriptSlot(
   id: string,
   runUrl?: string | null,
@@ -612,6 +627,10 @@ export async function scriptSlot(
       ).map((x) => x.a)
     : [];
   const archetype = paced ? pickHookArchetype(recentHooks) : null;
+  // concept consistency: the term the topic names is the one Ocu says (checked by the QA gate below), and the last
+  // 5 episodes' concepts (their topic, title and Ocu's lines) are listed in the prompt so this one picks a fresh angle
+  const targetConcepts = topicConcepts(seed);
+  const recentConcepts = recentConceptTerms(await recentEpisodeTexts(s.user_id).catch(() => []));
   // the Show Bible script; a short or flat one is retried once with the problems spelled out, then the better kept
   type Attempt = {
     title: string;
@@ -635,6 +654,7 @@ export async function scriptSlot(
         targetLines: tunableTarget,
         product,
         viral: archetype,
+        concepts: { target: targetConcepts, recent: recentConcepts },
       }),
       showSchema(paced),
       { temperature },
@@ -655,7 +675,7 @@ export async function scriptSlot(
       .filter((d) => (d.speaker === "uco" || d.speaker === "ocu") && String(d.text ?? "").trim())
       .map((d) => (d.thought === true || d.thought_bubble === true || String(d.pose ?? d.emotion ?? "").toLowerCase() === "thought" ? null : (d.callout ?? null)));
     while (rawCallouts.length < lines.length) rawCallouts.push(null);
-    return { title: clean.title, lines, problems: showBibleProblems(lines, format), props: used, names, rawCallouts, brief: vb?.brief ?? null, briefProblems: vb?.problems ?? [] };
+    return { title: clean.title, lines, problems: [...showBibleProblems(lines, format), ...conceptProblems(topicConcepts(seed, vb?.brief), lines)], props: used, names, rawCallouts, brief: vb?.brief ?? null, briefProblems: vb?.problems ?? [] };
   };
   let best: Attempt | null = null;
   let lastError = "";
@@ -688,6 +708,8 @@ export async function scriptSlot(
         ...retentionProblems(lines, { format, rawCallouts: d.rawCallouts }),
         ...(product ? affiliateQaProblems(lines, product) : []),
         ...(d.brief ? [...d.briefProblems, ...viralReadiness(lines, d.brief, { format }).hardProblems] : []),
+        // the topic's (or the brief's) named concept, said by Ocu word for word, never swapped for another one
+        ...conceptProblems(topicConcepts(seed, d.brief), lines),
       ],
       regenerate: (critique) => write([...critique.map((c) => `QA: ${c}`), ...best!.problems], 0.6),
     });
@@ -709,7 +731,7 @@ export async function scriptSlot(
   const title = script.title;
   // the 4-platform viral caption pack: Gemini writes it, every field is checked against its platform rule, and a
   // field that breaks one (or the whole pack, when Gemini fails) comes from the rule-based pack
-  const pack = await writeCaptionPack({ title, hook: hookLine(script.lines), topic: seed, brief: best.brief }, script.lines);
+  const pack = await writeCaptionPack({ title, hook: hookLine(script.lines), topic: seed, brief: best.brief, concept: topicConcepts(seed, best.brief)[0]?.term ?? null }, script.lines);
   qa.push(pack.log);
   for (const l of qa) console.log(`[scheduler] slot ${id} ${l}`);
   const viral: ViralMeta | null = best.brief
@@ -939,14 +961,17 @@ export async function propGenerate(id: string, name: string, origin: string): Pr
       if (data && isPng(data)) refs.push({ mime: "image/png", data });
       else console.warn(`[scheduler] prop ${name}: style reference ${file} skipped (${r ? `${r.status} ${r.headers.get("content-type") ?? ""}` : "unreachable"})`);
     }
+    // the object alone, never words on it: any "showing Rp 35.000" / "labelled ..." the writer added is stripped, and
+    // PROP_STYLE forbids text, numbers and logos outright (numbers belong on the stat card and callouts)
+    const propPrompt = `${textFreePropPrompt(prop.prompt) || "a simple everyday object"}. ${PROP_STYLE}`;
     let img;
     try {
-      img = await geminiImage(`${prop.prompt}. ${PROP_STYLE}`, refs);
+      img = await geminiImage(propPrompt, refs);
     } catch (e) {
       // the model refused a reference image: once more without references (style from the prompt alone)
       if (!refs.length || !/input image|INVALID_ARGUMENT/i.test(String(e))) throw e;
       console.warn(`[scheduler] prop ${name}: ${e instanceof Error ? e.message : e}; retrying without style references`);
-      img = await geminiImage(`${prop.prompt}. ${PROP_STYLE}`, []);
+      img = await geminiImage(propPrompt, []);
     }
     // straight back to the worker (base64), no storage step: the first live run lost every prop when the private
     // bucket refused Gemini's JPEG ("mime type image/jpeg is not supported"); the worker's cut-out makes the PNG

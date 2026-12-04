@@ -4,6 +4,7 @@ import { geminiJson } from "../gemini-text";
 import { hookLine } from "./manualCaptions";
 import { saveCaptions } from "./approval";
 import type { PlatformCaptions } from "./captions";
+import { topicConcepts } from "../concepts";
 import { CAPTION_PACK_SCHEMA, captionPackPrompt, mergeCaptionPack, viralPack, type PackInput } from "./viralCaptions";
 
 // AI captions with gemini-3.8-flash: the 4-platform viral caption pack (viralCaptions.ts). Gemini writes it, every
@@ -31,7 +32,7 @@ export async function writeEpisodeCaptions(projectId: string): Promise<string> {
     WHERE s.project_id = ${projectId} ORDER BY s.version DESC LIMIT 1`;
   if (!s) throw new Error("No script yet.");
   const viral = s.existing?.viral ?? null;
-  const { captions, log } = await writeCaptionPack({ title: s.title, hook: hookLine(s.lines), topic: s.topic, brief: viral }, s.lines);
+  const { captions, log } = await writeCaptionPack({ title: s.title, hook: hookLine(s.lines), topic: s.topic, brief: viral, concept: topicConcepts(s.topic, viral)[0]?.term ?? null }, s.lines);
   await saveCaptions(projectId, viral ? { ...captions, viral } : captions);
   return log;
 }

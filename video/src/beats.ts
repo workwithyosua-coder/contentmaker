@@ -3,6 +3,7 @@ import { sfxCuesFor } from "./shared/sfxCues";
 import { PNG_PROPS, isPropName, pngPropByName } from "./props/library";
 import { PROP_LEAD, propEntryFrame, speechBounds } from "./shared/motion";
 import type { RenderDirection } from "./direction";
+import { CATEGORY_LABEL, asCardCategory, inferCardCategory, type CardCategory } from "./conceptCards";
 import { CTA_HOLD, END_FRAMES, END_HOLD, outroMode, timeline, type EpisodeLine, type ManifestLine } from "./types";
 
 // The shared beat timeline. Every style can read an episode as a list of beats; the cue-based styles (Koran Kinetik,
@@ -45,9 +46,9 @@ export type Beat = {
   /**
    * explainer card on the visual stage. `graphic`: the beat names a concept the card can draw (a graph for EMULSI, a
    * brain for DOPAMIN…); otherwise the card is a clean text badge showing `title` (the beat's own headline), never a
-   * generic graph or made-up brain chemicals.
+   * generic graph or made-up brain chemicals. `category` picks the concept card's icon (brain only for psychology).
    */
-  overlay: { kind: Overlay; title: string; graphic: boolean } | null;
+  overlay: BeatOverlay | null;
   /** inner thoughts: 2–4 italic words shown inside the bubble when the line has no prop (never a bare "…") */
   thoughtCaption: string | null;
   /** inner thought: dimmed backdrop, comic thought bubble with the prop inside, italic subtitle */
@@ -273,29 +274,48 @@ const OVERLAY_TITLES: Record<Overlay, [RegExp, string][]> = {
 /** The card's kind label (its header), shown once: never repeated as the title. */
 export const OVERLAY_LABEL: Record<Overlay, string> = { "wave-graph": "GRAFIK", "brain-badge": "PSIKOLOGI" };
 
+/** A beat's explainer card (see Beat.overlay). */
+export type BeatOverlay = { kind: Overlay; title: string; graphic: boolean; category: CardCategory };
+
 /**
  * The explainer card for a line: a drawn graphic only when the line names a concept the card can show; otherwise a
  * text badge with the line's own headline (`fallbackTitle`). The title is never the kind label again.
+ *
+ * A concept card's icon follows its category: the script's `card_category`, else psychology when the line names a
+ * psychology concept (DOPAMIN, BIAS...), else (with `infer`) the topic the line's words point to (money, data, health,
+ * law / work, tech scams), which draws that category's own icon. Exact (manual) scripts don't infer: their
+ * "card: brain" stays a brain unless the line sets a category.
  */
-export function overlayFor(l: Pick<EpisodeLine, "text" | "subtitle"> & { visual?: string | null; overlay?: string | null }, fallbackTitle = ""): { kind: Overlay; title: string; graphic: boolean } | null {
+export function overlayFor(
+  l: Pick<EpisodeLine, "text" | "subtitle"> & { visual?: string | null; overlay?: string | null; card_category?: string | null },
+  fallbackTitle = "",
+  infer = true,
+): BeatOverlay | null {
   const tag = l.overlay;
   if (tag === "none") return null;
   const v = `${l.visual ?? ""} ${l.text} ${l.subtitle ?? ""}`;
   const kind = oneOf(OVERLAYS, tag) ?? OVERLAYS.find((o) => OVERLAY_RX[o].test(v)) ?? null;
   if (!kind) return null;
   const concept = OVERLAY_TITLES[kind].find(([rx]) => rx.test(v))?.[1] ?? null;
+  const set = asCardCategory(l.card_category);
+  const category: CardCategory = kind === "wave-graph" ? "data" : (set ?? (concept ? "psychology" : (infer && inferCardCategory(v)) || "psychology"));
+  // a concept card about another topic draws that topic's icon, so it is a graphic even without a psychology concept
+  const graphic = Boolean(concept) || (kind === "brain-badge" && category !== "psychology");
   const title = (concept ?? cleanCallout(fallbackTitle, 4) ?? "").trim();
-  if (!title || title === OVERLAY_LABEL[kind]) return concept ? { kind, title: concept, graphic: true } : null;
-  return { kind, title, graphic: Boolean(concept) };
+  const label = graphic ? cardLabel(kind, category) : OVERLAY_LABEL[kind];
+  if (!title || title === label || title === OVERLAY_LABEL[kind]) return graphic ? { kind, title: concept ?? "", graphic: true, category } : null;
+  return { kind, title, graphic, category };
 }
+
+const cardLabel = (kind: Overlay, category: CardCategory) => (kind === "wave-graph" ? "GRAFIK" : CATEGORY_LABEL[category]);
 
 /**
  * The card's header: the kind label, then the title only when it says something else (never "GRAFIK GRAFIK"). GRAFIK
- * only over a drawn graph and PSIKOLOGI only for a named psychology concept (`graphic`: the line names one the card
- * draws); a card that's just the line's point says DATA (numbers) or FAKTA.
+ * only over a drawn graph; a concept card says its category (PSIKOLOGI only for psychology, KEUANGAN, DATA,
+ * KESEHATAN, HUKUM & KERJA, AWAS PENIPUAN); a card that's just the line's point says DATA (numbers) or FAKTA.
  */
-export function cardHeader(kind: Overlay, title: string, graphic = true): string[] {
-  const label = graphic ? (kind === "wave-graph" ? "GRAFIK" : "PSIKOLOGI") : kind === "wave-graph" ? "DATA" : "FAKTA";
+export function cardHeader(kind: Overlay, title: string, graphic = true, category: CardCategory = "psychology"): string[] {
+  const label = graphic ? cardLabel(kind, category) : kind === "wave-graph" ? "DATA" : "FAKTA";
   const t = title.trim().toUpperCase();
   return !t || t === label ? [label] : [label, t];
 }
@@ -542,7 +562,7 @@ function stageFor(l: EpisodeLine, d: { emotion: Emotion; cameraShot: CameraShot 
     callouts: exact && !Array.isArray(l.callouts) ? [] : calloutsFor(l, propImage, d.emotion),
     // exact scripts get a card only when the line asks for one; a card without a concept to draw gives way to the
     // line's prop (a text badge is only for lines without one)
-    overlay: ((o) => (o && !o.graphic && propImage ? null : o))(exact ? (explicitOverlay ? overlayFor(l, cue.headline) : null) : overlayFor(l, cue.headline)),
+    overlay: ((o) => (o && !o.graphic && propImage ? null : o))(exact ? (explicitOverlay ? overlayFor(l, cue.headline, false) : null) : overlayFor(l, cue.headline)),
     thought: Boolean(l.thought_bubble),
     thoughtCaption: l.thought_bubble ? thoughtCaption(l, cue.headline) : null,
     // a manual line's own on-screen callout always shows (first 4 words); otherwise kinetic text only on emphasis beats

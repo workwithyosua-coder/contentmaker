@@ -87,6 +87,8 @@ function rowToLine(r: Row, base: TableLine, uploads: AssetUrlMap): ManualLine & 
     camera_shot: r.shot || null,
     kinetic_text: r.kinetic.trim() || null,
     overlay: r.overlay || null,
+    // a changed card drops the category picked for the old one (the renderer infers it again)
+    ...(base.card_category && r.overlay === (base.overlay ?? "") ? { card_category: base.card_category } : {}),
     prop_tag: prop,
     callouts: r.callouts.trim() ? list(r.callouts) : null,
     sfx,

@@ -8,8 +8,8 @@ import type { EpisodeLine } from "../types";
 import { UcoOcuWordmark, WORDMARK_ASPECT } from "../brand/UcoOcuWordmark";
 import { PropStage, propLabel, type Box } from "./PropStage";
 import type { MouthStage } from "./motion";
-import { CTA_FACE, CTA_H, FRAME_BOTTOM, PAIR_H, SOLO_H, STAGE_BOTTOM, STAGE_TOP, cameoFigure, closeupFrameH, fitFrameH, headFracFor, INSPECT_FACE_X, INSPECT_PAIR_X, lensOnCanvas, type HeadFrac } from "./castLayout";
-import { CUT_FRAMES, inverseCamera, blinkAt, ctaTapFrame, chatterStage, entranceAt, lensHover, lensPropBox, SOLO_LENS_PROP, levelAt, mouthStage, stackColumn, takeoverTimeline, TAKEOVER_HERO } from "./motion";
+import { CTA_FACE, CTA_H, FRAME_BOTTOM, PAIR_H, SOLO_H, STAGE_BOTTOM, STAGE_TOP, cameoFigure, closeupFrameH, fitFrameH, headFracFor, INSPECT_FACE_X, INSPECT_PAIR_X, lensOnCanvas, FACE_GAP, pairPropBox, type HeadFrac } from "./castLayout";
+import { CUT_FRAMES, inverseCamera, blinkAt, ctaTapFrame, chatterStage, entranceAt, lensHover, lensPropBox, SOLO_LENS_PROP, levelAt, mouthStage, stackColumn, takeoverTimeline, TAKEOVER_HERO, textThoughtBubble } from "./motion";
 
 /** A listener in a two-shot: brightness 0.82 (and a little desaturated), so the speaker is unmistakable. */
 export const LISTENER_DIM = 0.18;
@@ -170,7 +170,7 @@ export function DirectorStage({
         const thinker = beat.speaker === "ocu" ? ocu : uco;
         const w = 360;
         bubbleBox = { x: Math.min(940 - w, Math.max(60, thinker.head.cx - w / 2 + (beat.speaker === "ocu" ? -40 : 40))), y: STAGE_TOP, w, h: Math.max(220, hairTop - STAGE_TOP - 20) };
-      } else stack({ x: 230, w: 620 }, STAGE_TOP, hairTop + 40, 200);
+      } else stack({ x: 230, w: 620 }, STAGE_TOP, hasProp ? hairTop - FACE_GAP : hairTop + 40, 200); // a prop ends above both heads
     }
   }
 
@@ -179,8 +179,11 @@ export function DirectorStage({
   const lens = !cta && !beat.thought && shot !== "closeup-punch" && beat.emotion === "inspecting" && ocuOn && (beat.propImage || beat.sceneImageUrl) && ocuFig ? lensOnCanvas(ocuFig, O.lens) : null;
   if (lens) {
     const hv = reduced ? { dy: 0, scale: 1 } : lensHover(frame);
-    const b = placed.length > 1 ? lensPropBox(lens, 260, STAGE_TOP) : lensPropBox(lens, SOLO_LENS_PROP.size, STAGE_TOP, SOLO_LENS_PROP);
-    propBox = { x: b.x + (b.w * (1 - hv.scale)) / 2, y: b.y + hv.dy + (b.h * (1 - hv.scale)) / 2, w: b.w * hv.scale, h: b.h * hv.scale };
+    // two-shot: above both heads, over the magnifying glass (the glass sits at face height there, so a prop just above
+    // it covered Ocu's glasses); solo: PR #64's placement beside his face, unchanged
+    const above = (k: Box | null) => (k ? k.y + k.h + 16 : STAGE_TOP);
+    const b = placed.length > 1 ? pairPropBox(lens.x, placed.map((p) => p.head), Math.max(above(kineticBox), above(cardBox))) : lensPropBox(lens, SOLO_LENS_PROP.size, STAGE_TOP, SOLO_LENS_PROP);
+    propBox = b ? { x: b.x + (b.w * (1 - hv.scale)) / 2, y: b.y + hv.dy + (b.h * (1 - hv.scale)) / 2, w: b.w * hv.scale, h: b.h * hv.scale } : null;
     labelMode = "below-left";
   }
   // two-shot focus: the speaker pops forward (1.04×), the listener dims (brightness 0.82) and steps back (0.96×)
@@ -221,6 +224,16 @@ export function DirectorStage({
       <PropStage box={box} tag={beat.propTag} label={label} sceneImageUrl={beat.sceneImageUrl} frame={frame} reduced={reduced} tilt={!inBubble ? 3 : 0} delay={inBubble ? 10 : beat.propEntry} />
     );
   const thinker = beat.thought ? speaker : null;
+  // a thought without a prop: the caption fills the cloud at 56-46 px (motion.ts textThoughtBubble), the cloud
+  // widening for a long word (beside a solo face to 440 px, over a two-shot's heads to 600 px)
+  const textOnlyThought = beat.thought && !(beat.propImage || beat.sceneImageUrl || beat.propTag !== "none");
+  let thoughtText: { size: number; lines: string[] } | null = null;
+  if (bubbleBox && thinker && textOnlyThought) {
+    const limits = placed.length > 1 ? { maxH: (bubbleBox as Box).h, maxW: 600 } : shot === "closeup-punch" ? { maxW: 380 } : {};
+    const t = textThoughtBubble(bubbleBox, beat.thoughtCaption ?? "HMM", thinker.head.cx, limits);
+    bubbleBox = t.box;
+    thoughtText = { size: t.size, lines: t.lines };
+  }
   const ctaMark = cta ? Math.min(820, 150 * WORDMARK_ASPECT) : 0;
 
   return (
@@ -250,10 +263,15 @@ export function DirectorStage({
         </React.Fragment>
       ))}
       {/* the visual stage, in front of the cast */}
-      {cardBox && beat.overlay && <ExplainerCard kind={beat.overlay.kind} title={beat.overlay.title} graphic={beat.overlay.graphic} box={cardBox} frame={frame - beat.speechStart} reduced={reduced} duration={beat.durationInFrames - beat.speechStart} />}
+      {/* the card holds still like the stamp (the camera's zoom pushed its left edge, and its label, off the frame) */}
+      {cardBox && beat.overlay && (
+        <Uncamera camera={camera}>
+          <ExplainerCard kind={beat.overlay.kind} title={beat.overlay.title} graphic={beat.overlay.graphic} category={beat.overlay.category} box={cardBox} frame={frame - beat.speechStart} reduced={reduced} duration={beat.durationInFrames - beat.speechStart} />
+        </Uncamera>
+      )}
       {propBox && propNode(propBox)}
       {bubbleBox && thinker && (
-        <ThoughtBubble box={bubbleBox} toward={{ x: thinker.head.cx + (bubbleBox.x > thinker.head.cx ? 1 : -1) * thinker.head.height * 0.3, y: thinker.head.top + thinker.head.height * 0.1 }} frame={frame} reduced={reduced} caption={beat.thoughtCaption}>
+        <ThoughtBubble box={bubbleBox} toward={{ x: thinker.head.cx + (bubbleBox.x > thinker.head.cx ? 1 : -1) * thinker.head.height * 0.3, y: thinker.head.top + thinker.head.height * 0.1 }} frame={frame} reduced={reduced} caption={beat.thoughtCaption} text={thoughtText}>
           {/* only the thought's own prop (never a text label standing in for one); else the bubble's caption */}
           {beat.propImage || beat.sceneImageUrl || beat.propTag !== "none" ? <div style={{ position: "relative", width: "100%", height: "100%" }}>{propNode({ x: 0, y: 0, w: (bubbleBox as Box).w * 0.62, h: (bubbleBox as Box).h * 0.6 }, true)}</div> : undefined}
         </ThoughtBubble>
