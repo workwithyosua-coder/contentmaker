@@ -19,9 +19,9 @@ const BANNED = /Bacakan|Ucapkan persis|tanpa menambah|style:/i;
 test("Gemini TTS gets the verbatim line in parts[0].text and the acting cue only in parts[0].speechMetadata.style", () => {
   const line = { speaker: "uco" as const, text: "Uco & Ocu bilang: follow @uco.ocu!", emotion: "triumphant", thought_bubble: false };
   const { text, style } = geminiSpeech(line, "standard");
-  assert.equal(text, "Ucho dan Ochu bilang: follow Ucho Ochu!", "the line only, phonetic fixes applied (Gemini says Ucho, not Uko)");
+  assert.equal(text, "Ucho dan Ochu bilang: follow Ucho dan Ochu!", "the line only, phonetic fixes applied (Gemini says Ucho, not Uko)");
   assert.doesNotMatch(text, BANNED);
-  assert.equal(style, 'Cocky, hyped, loud and animated Jakartan guy, grinning through every word, showing off; natural, conversational Indonesian speaking speed, expressive and witty in tone, not rushed or rapid-fire; say the handle "Ucho Ochu" as two distinct names, every syllable clear; "Ucho" is Indonesian "U-co", clean open final "o" (never "Ucok"); "Ochu" is a soft Indonesian "O-cu", one word (never "Oh cuk")', "natural speed, the handle gets clear diction, then the names' pronunciation rule");
+  assert.equal(style, 'Cocky, hyped, loud and animated Jakartan guy, grinning through every word, showing off; natural, conversational Indonesian speaking speed, expressive and witty in tone, not rushed or rapid-fire; say the handle "Ucho dan Ochu" as two distinct names joined by "dan", every syllable clear; "Ucho" is Indonesian "U-co", clean open final "o" (never "Ucok"); "Ochu" is a soft Indonesian "O-cu", one word (never "Oh cuk")', "natural speed, the handle gets clear diction, then the names' pronunciation rule");
   const body = ttsRequestBody(text, style, "uco");
   assert.deepEqual(body.contents, [{ role: "user", parts: [{ text, speechMetadata: { style } }] }]);
   assert.equal(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Puck");
@@ -51,7 +51,7 @@ test("runtime guard: instruction text is never sent to Gemini TTS or Edge TTS", 
   for (const ok of ["Gue baca beritanya tadi pagi.", "Ucapin makasih dulu dong!", "Lo bacain dong, Co."]) assert.equal(assertSpokenOnly(ok), ok);
   // Edge TTS gets the same clean line
   const jobs = edgeJobs([{ index: 0, speaker: "uco", text: "Uco & Ocu, follow @uco.ocu", emotion: "shocked" }], () => false);
-  assert.equal(jobs[0].text, "Uco dan Ocu, follow Uco Ocu");
+  assert.equal(jobs[0].text, "Uco dan Ocu, follow Uco dan Ocu");
   assert.throws(() => edgeJobs([{ index: 0, speaker: "uco", text: "Ucapkan persis kalimat ini: halo" }], () => false), /Refusing/);
   // the code paths: the old prompt builder is gone; Gemini goes through the body builder on /v1beta; Edge is guarded
   const acting = read("src/lib/voice/acting.ts");

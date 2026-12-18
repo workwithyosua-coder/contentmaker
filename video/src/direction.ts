@@ -11,8 +11,16 @@
 //   duck bgm on thought | bgm off on thought        music under inner thoughts: −12 dB (the default) or silent
 //   cta: off | no outro | tanpa cta                 drop the closing Follow stinger
 //   cta: Follow buat part 2                         CTA stamp text (first 4 words)
+//   scene: warkop                                   the illustrated backdrop (public/scenes, video/src/scenes.ts)
+//   subtitles: english                              English subtitles instead of the default Indonesian ones
+
+import { asScene, type SceneId } from "./scenes";
 
 export type RenderDirection = {
+  /** the episode's illustrated backdrop ("Scene: warkop"); null / absent keeps the paper texture */
+  scene?: SceneId | null;
+  /** on-screen subtitles: the Indonesian line (the default) or its optional English translation ("Subtitles: English") */
+  subtitles?: "id" | "en";
   /** gap between lines in seconds; null = the default comedic timing */
   pauseS: number | null;
   /** gap before and after (thought) lines in seconds; null = default */
@@ -90,6 +98,16 @@ export function parseDirection(text: string | null | undefined): RenderDirection
     const line = raw.trim();
     if (!line) continue;
     const low = line.toLowerCase();
+    const scene = /^\s*(?:scene|latar|backdrop)\s*[:=]\s*(.+)$/i.exec(line);
+    if (scene) {
+      d.scene = asScene(scene[1]);
+      continue;
+    }
+    const subs = /^\s*(?:subtitles?|subtitel|teks)\s*[:=]\s*(.+)$/i.exec(line);
+    if (subs) {
+      d.subtitles = /\b(en|english|inggris)\b/i.test(subs[1]) ? "en" : "id";
+      continue;
+    }
     if (/\b(thought|batin|dalam hati)\b/.test(low) && /\b(pause|jeda|breath|napas|gap)\b/.test(low)) {
       d.thoughtPauseS = seconds(line) ?? d.thoughtPauseS;
     } else if (/\bpacing\b/.test(low) && /\b(natural|alami|natural timing)\b/.test(low)) {

@@ -27,9 +27,9 @@ export { kineticHeight } from "./motion";
  * 2–4 punchy words floating on the stage: a red stamp that slams in as the voice starts. The badge's exact box is
  * computed (motion.ts) and kept inside the safe margins (x 48..1032, y ≥ 96) on every frame, its entrance scale included.
  */
-export function KineticText({ text, box, frame, reduced, align = "center", at = 10 }: { text: string; box: Box; frame: number; reduced: boolean; align?: "left" | "center" | "right"; /** frame the callout lands on (the voice onset) */ at?: number }) {
+export function KineticText({ text, box, frame, reduced, align = "center", at = 10, instant = false }: { text: string; box: Box; frame: number; reduced: boolean; align?: "left" | "center" | "right"; /** frame the callout lands on (the voice onset) */ at?: number; /** the frame-1 hook anchor: full size from frame 0, no slam-in */ instant?: boolean }) {
   const r = badgeRect(text, box, align);
-  const bob = reduced ? 0 : Math.sin(frame / 16) * 4;
+  const bob = reduced || instant ? 0 : Math.sin(frame / 16) * 4;
   const base: React.CSSProperties = {
     position: "absolute",
     left: r.x,
@@ -44,7 +44,7 @@ export function KineticText({ text, box, frame, reduced, align = "center", at = 
     lineHeight: 1.05,
     textAlign: align,
   };
-  const slam = reduced ? (frame >= at ? 1 : 0) : badgeScale(frame, at, badgeMaxScale(r));
+  const slam = instant ? 1 : reduced ? (frame >= at ? 1 : 0) : badgeScale(frame, at, badgeMaxScale(r));
   if (!slam) return null;
   return (
     <div

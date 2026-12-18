@@ -309,7 +309,7 @@ export function subtitleVisible(b: Pick<Beat, "speechStart">, frame: number, cut
 
 // ------------------------------------------------------------------ lower-zone subtitles
 /** The subtitle band on the 1080×1920 canvas: under the characters' hands, above the platforms' bottom UI. */
-export const SUBTITLE_BAND = { left: 60, width: 880, top: 1540, bottom: 1630 } as const;
+export const SUBTITLE_BAND = { left: 60, width: 880, top: 1480, bottom: 1620 } as const;
 /** The largest single-line subtitle (px): up from 46, still inside the band above the platforms' bottom UI. */
 export const SUBTITLE_MAX = 52;
 /** The spoken word's pop: warm yellow, 1.12× for a beat. */
@@ -339,8 +339,8 @@ export function subtitleLayout(text: string): { size: number; lines: string[]; p
 /** Evidence Takeover: the hero stage (70 % of the canvas width, y 340..1090) and the speaker's corner cameo below it. */
 export const TAKEOVER_HERO = { x: 162, y: 340, w: 756, h: 750 } as const;
 /** The speaker's corner cameo: 22 % larger than the first version (324 × 320), so the narrator reads as alive. */
-export const CAMEO = { w: 395, h: 390, bottom: 1500 } as const;
-/** The speaker's cameo box: lower-left for Uco, lower-right for Ocu, inside the safe columns, ending at y 1500. */
+export const CAMEO = { w: 395, h: 370, bottom: 1476 } as const;
+/** The speaker's cameo box: lower-left for Uco, lower-right for Ocu, inside the safe columns, ending at y 1476. */
 export function cameoBox(who: "uco" | "ocu"): { x: number; y: number; w: number; h: number } {
   return { x: who === "uco" ? 60 : 940 - CAMEO.w, y: CAMEO.bottom - CAMEO.h, w: CAMEO.w, h: CAMEO.h };
 }

@@ -3,7 +3,7 @@
 // as written, plus a separate acting direction derived from the line's pose and the episode's delivery preset.
 import { FADE_OUT_S, speechTail } from "../../../video/src/audioChain";
 import type { TailReport } from "../../../video/src/voicedTail";
-import { ttsText, type PronunciationOverride } from "./phonetic";
+import { HANDLE_SPELLINGS, ttsText, type PronunciationOverride } from "./phonetic";
 import { expressivenessCue } from "../insights/tunables";
 
 /**
@@ -144,7 +144,7 @@ export const NATURAL_PACE = "natural, conversational Indonesian speaking speed, 
 /** Ocu, on top: crisp and steady, without dragging (no slow pauses or stretched syllables). */
 export const OCU_PACE = "crisp and steady, clear enunciation, no drawn-out pauses or stretched syllables";
 /** Added when the line says the show's handle. */
-export const HANDLE_DICTION = 'say the handle "Ucho Ochu" as two distinct names, every syllable clear';
+export const HANDLE_DICTION = 'say the handle "Ucho dan Ochu" as two distinct names joined by "dan", every syllable clear';
 /**
  * The names' Indonesian pronunciation, in speechMetadata.style whenever a line says one (never in the spoken text):
  * "Uco" ends on a clean open "o" (Gemini drifted to "Ucok"), "Ocu" is a soft "O-cu" (it drifted to "Oh cuk").
@@ -169,7 +169,7 @@ export function assertSpokenOnly(text: string): string {
 
 /**
  * One Gemini TTS request's two halves: `text` is ONLY the line to speak, exactly as written (phonetic fixes applied:
- * "&" → "dan", "@uco.ocu" → "Ucho Ochu": Gemini reads "Uco" as "Uko"); `style` is the pose's delivery, more urgent under the Angry /
+ * "&" → "dan", "@uco.ocu" → "Ucho dan Ochu": Gemini reads "Uco" as "Uko"); `style` is the pose's delivery, more urgent under the Angry /
  * Urgent preset (inner thoughts stay muttered), plus an optional booth note. `style` goes in speechMetadata, never in
  * the text.
  */
@@ -190,8 +190,8 @@ export function geminiSpeech(
   // Live Studio Tunables: the voice expressiveness (none at the neutral 1.0); a muttered thought stays muttered
   const cue = pose === "thought" ? null : expressivenessCue(studio.expressiveness);
   if (cue) parts.push(cue);
-  // the outro handle: every syllable of "Ucho Ochu" said clearly
-  if (/Ucho Ochu/.test(text)) parts.push(HANDLE_DICTION);
+  // the outro handle: every syllable of "Ucho dan Ochu" said clearly
+  if (new RegExp(HANDLE_SPELLINGS.source, "i").test(l.text)) parts.push(HANDLE_DICTION);
   const note = (extra ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
   if (note) parts.push(note);
   // the names' pronunciation (at most ~130 characters) goes after the capped delivery, so it is never cut off

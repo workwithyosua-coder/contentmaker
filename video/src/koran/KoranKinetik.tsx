@@ -1,12 +1,14 @@
 import React from "react";
 import { AbsoluteFill, Sequence, useCurrentFrame } from "remotion";
-import { registerLineAssets, registerRemoteAssets } from "../assets";
+import { registerLineAssets, registerRemoteAssets, sceneFile } from "../assets";
 import { buildBeats, type Beat } from "../beats";
 import { VoiceTrack } from "../cast/CueShared";
 import { useSpriteFrames } from "../cast/useSpriteFrames";
 import { BackgroundMusic, GrainVignette, SfxCues } from "../shared/Compositing";
 import { DirectorStage, WhipStreaks, type DirectorSkin } from "../shared/Director";
 import { BeatSubtitle, SubtitleScrim } from "../shared/MovieSubtitle";
+import { SceneBackdrop } from "../shared/SceneBackdrop";
+import { sceneShows } from "../scenes";
 import { cameraAt, cutDirection, holdFrames, setMotionEnergy, whipOffset } from "../shared/motion";
 import { sfxCuesFor } from "../shared/sfxCues";
 import { EDITORIAL_PAPER_CUTOUT_STYLE, TACTICAL_VECTOR_HUD_STYLE, type KoranTheme } from "../styles/registry";
@@ -17,8 +19,9 @@ import type { EpisodeLine, EpisodeProps } from "../types";
 // washes, accents, grain); the layout, camera, cast framing and subtitles are the same. Frame-driven only:
 // camera framing per beat (medium push-in, punch close-up, slow creep, a mid-beat punch-in; shared/motion.ts), a slowly
 // drifting halftone paper, red kinetic stamps that slam in on emphasis beats, cut-out cast and props.
-// On-screen text: short kinetic stamps on emphasis beats only, and the line's English subtitle (never the Indonesian
-// line).
+// With a "Scene: <slug>" direction, an illustrated backdrop (public/scenes) replaces the halftone paper behind standard
+// and thought beats (takeover stat cards and the outro keep the paper). On-screen text: short kinetic stamps on
+// emphasis beats, and bold Indonesian kinetic subtitles (the English translation only with "Subtitles: English").
 
 const P = EDITORIAL_PAPER_CUTOUT_STYLE.palette;
 const T = TACTICAL_VECTOR_HUD_STYLE.palette;
@@ -57,13 +60,15 @@ export function KoranKinetik({ lines, direction, assetUrls, reducedMotion = fals
   useSpriteFrames(Object.values(assetUrls?.cast ?? {}));
   // angry beats draw the repo's style-matched angry sprites directly (the shocked / defensive alias is gone)
   const beats = buildBeats(lines, direction);
+  // the illustrated scene (newsprint theme only; Diagram Taktis keeps its dark grid), when its file is in public/scenes
+  const scene = theme === "paper" ? sceneFile(direction?.scene) : null;
   return (
     <AbsoluteFill style={t.background}>
       {/* each beat is a full-canvas opaque layer; it stays mounted (held on its last frame) while the next beat
           whips in over it, so no frame ever shows an empty background */}
       {beats.map((b, i) => (
         <Sequence key={b.id} from={b.startFrame} durationInFrames={b.durationInFrames + holdFrames(beats, i)} name={`${b.id} ${b.beatType} ${b.speaker}`}>
-          <KoranBeat beat={b} line={b.line === null ? null : lines[b.line]} reduced={reducedMotion} cutDir={cutDirection(beats, i)} theme={t} />
+          <KoranBeat beat={b} line={b.line === null ? null : lines[b.line]} reduced={reducedMotion} cutDir={cutDirection(beats, i)} theme={t} scene={scene && sceneShows(b) ? scene : null} />
         </Sequence>
       ))}
       <SubtitleScrim />
@@ -80,7 +85,7 @@ export function KoranKinetik({ lines, direction, assetUrls, reducedMotion = fals
   );
 }
 
-function KoranBeat({ beat, line, reduced, cutDir, theme }: { beat: Beat; line: EpisodeLine | null; reduced: boolean; cutDir: -1 | 0 | 1; theme: Theme }) {
+function KoranBeat({ beat, line, reduced, cutDir, theme, scene }: { beat: Beat; line: EpisodeLine | null; reduced: boolean; cutDir: -1 | 0 | 1; theme: Theme; scene: string | null }) {
   const raw = useCurrentFrame();
   // past its end the beat holds its last frame underneath the next beat's whip
   const held = raw >= beat.durationInFrames;
@@ -91,8 +96,9 @@ function KoranBeat({ beat, line, reduced, cutDir, theme }: { beat: Beat; line: E
   const cam = reduced ? { scale: 1, rotate: 0, x: 0, y: 0 } : cameraAt(beat, f, [G.pushInScale[0], G.pushInScale[1]]);
   return (
     <AbsoluteFill style={{ ...theme.background, backgroundPosition: reduced ? undefined : `${((beat.startFrame + f) * 0.5) % theme.grid}px ${((beat.startFrame + f) * 0.3) % theme.grid}px`, transform: x ? `translateX(${x}px)` : undefined }}>
+      {scene && <SceneBackdrop file={scene} frame={f} duration={beat.durationInFrames} reduced={reduced} />}
       <AbsoluteFill style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.scale}) rotate(${cam.rotate}deg)`, transformOrigin: "50% 40%" }}>
-        <DirectorStage beat={beat} line={line} frame={f} skin={theme.skin} reduced={reduced} camera={{ ...cam, y: cam.y, slideX: x }} />
+        <DirectorStage beat={beat} line={line} frame={f} skin={theme.skin} reduced={reduced} camera={{ ...cam, y: cam.y, slideX: x }} backdrop={Boolean(scene)} />
       </AbsoluteFill>
       {x !== 0 && <WhipStreaks dir={cutDir} frame={raw} color={theme.skin.fxColor} />}
     </AbsoluteFill>

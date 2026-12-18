@@ -11,7 +11,7 @@
 // viralPack is the deterministic version (zero-AI mode: manual episodes, and the fallback when Gemini fails);
 // mergeCaptionPack takes Gemini's pack field by field and keeps the rule-based field wherever Gemini's breaks a rule.
 // Pure: no server-only, network or AI imports (the publish panel can run it too).
-import { clipWords, youtubeTitle, YT_TITLE_MAX, type PlatformCaptions } from "./captions";
+import { clipWords, shortsTitle, youtubeTitle, YT_TITLE_MAX, type PlatformCaptions } from "./captions";
 import { ctaNamesTarget, keywordsFrom, SEARCH_KEYWORDS_RANGE, SHARE_TRIGGER, sendTargetProblem, type ViralBrief } from "../viralGrowthSkill";
 
 /** The Instagram first line stays within about two phone lines, above the "…more" fold. */
@@ -74,7 +74,7 @@ const FILLER = ["UcoOcu", "KomediEdukasi", "FaktaUnik"];
 // ------------------------------------------------------------------ YouTube Shorts title and description
 const HASHTAG_RX = /#[\p{L}\p{N}_]+/gu;
 /** A YouTube title with no hashtags at all (#Shorts included), cut at a word to 60 characters. */
-export const ytTitleText = (s: unknown) => clipWords(oneLine(String(s ?? "").replace(HASHTAG_RX, " ")), YT_TITLE_MAX);
+export const ytTitleText = (s: unknown) => (oneLine(String(s ?? "").replace(/#\s*shorts\b/gi, " ").replace(HASHTAG_RX, " ")) ? shortsTitle(String(s ?? "")) : "");
 
 /** The comment question: the topic's own "A atau B?" debate, asked the viewer ("Lo tim A atau tim B? ..."). */
 export function debateQuestion(p: Pick<PackInput, "topic" | "title" | "brief">): string {

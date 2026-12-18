@@ -92,6 +92,7 @@ export function retentionProblems(lines: QaLine[], o: { format: EpisodeFormat; r
       run = isLecture(lines[i]) ? run + 1 : 0;
       if (run === 3) out.push(`lines ${i - 1}-${i + 1}: 3 lecture beats in a row (max 2, then a reaction)`);
     }
+    out.push(...substanceProblems(lines));
     const close = lines.slice(-3);
     const preach = close.map((l) => PREACHY.exec(l.text)).find(Boolean);
     if (preach) out.push(`the ending lectures ("${preach[0]}"): end on a sharp ironic payoff`);
@@ -108,6 +109,21 @@ export function retentionProblems(lines: QaLine[], o: { format: EpisodeFormat; r
       out.push(`line ${i + 2} answers line ${i + 1}'s silent thought aloud`);
   });
   return out;
+}
+
+/** Middle beats with real substance a Comedy Debate / Koran Kinetik needs (Rupiah math, a named study, real stakes). */
+export const MIN_SUBSTANCE_BEATS = 3;
+const SUBSTANCE = /\d|\brp\b|rupiah|\b(ribu|juta|miliar|triliun|persen|kali lipat)\b|%|\b(studi|riset|penelitian|survei|data|who|kemenkes|ojk|bps|bpjs|uu|pp)\b/i;
+
+/**
+ * The episode's substance (problems; empty = fine): between the hook and the closing twist (lines 3 to the last 3),
+ * at least 3 beats carry a concrete number / Rupiah amount, a named study or official source, or an explainer / stat
+ * card, so the script never shrinks back into hollow bickering.
+ */
+export function substanceProblems(lines: QaLine[]): string[] {
+  const middle = lines.slice(2, Math.max(2, lines.length - 3));
+  const n = middle.filter((l) => !l.thought_bubble && (SUBSTANCE.test(`${l.text} ${l.stat ?? ""}`) || l.layout === "takeover" || l.overlay === "brain-badge" || l.overlay === "wave-graph")).length;
+  return n >= MIN_SUBSTANCE_BEATS ? [] : [`only ${n} substantive middle beat(s) (needs ${MIN_SUBSTANCE_BEATS}-4 with Rupiah math, a named mechanism / study, or real stakes)`];
 }
 
 /** The show's own rules the Gemini audit always checks (with the playbook's), for what no regex can judge. */

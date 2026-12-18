@@ -14,6 +14,7 @@ import { CUT_FRAMES, inverseCamera, blinkAt, ctaTapFrame, chatterStage, entrance
 /** A listener in a two-shot: brightness 0.82 (and a little desaturated), so the speaker is unmistakable. */
 export const LISTENER_DIM = 0.18;
 import { kineticAt } from "./sfxCues";
+import { OUTRO_HANDLE, repeatsOutro } from "./outro";
 import { EvidenceStage, ExplainerCard, KineticText, PngPropStage, ThoughtBubble, kineticHeight, type LabelMode } from "./VisualStage";
 
 // The Director lays out each beat as a camera shot over the style's background. There is no headline card: the
@@ -56,6 +57,7 @@ export function DirectorStage({
   skin,
   reduced,
   camera = NO_CAMERA,
+  backdrop = false,
 }: {
   beat: Beat;
   line: EpisodeLine | null;
@@ -65,6 +67,8 @@ export function DirectorStage({
   reduced: boolean;
   /** the beat's camera move and cut slide, undone for the callout badges so they never zoom or slide off-screen */
   camera?: StageCamera;
+  /** an illustrated scene is behind the beat: the speaker's wash turns into a light tint so the scene shows */
+  backdrop?: boolean;
 }) {
   const shot = beat.cameraShot;
   const cta = shot === "cta-stinger";
@@ -238,7 +242,7 @@ export function DirectorStage({
 
   return (
     <AbsoluteFill>
-      {washFor && <Wash color={skin.wash[washFor]} />}
+      {washFor && <Wash color={skin.wash[washFor]} light={backdrop} />}
       {/* speed lines: background layer, behind the cast and every prop, card and label */}
       {energetic && <SpeedLines cx={speaker.head.cx} cy={speaker.head.top + speaker.head.height * 0.45} r={speaker.head.height * 0.62} color={skin.fxColor} frame={g} reduced={reduced} />}
       {/* thought-bubble mode: everything behind the thinker dims */}
@@ -278,7 +282,7 @@ export function DirectorStage({
       )}
       {kineticBox && kinetic && !cta && (
         <Uncamera camera={camera}>
-          <KineticText text={kinetic} box={kineticBox} frame={frame} reduced={reduced} align={kineticAlign} at={kineticAt(beat)} />
+          <KineticText text={kinetic} box={kineticBox} frame={frame} reduced={reduced} align={kineticAlign} at={kineticAt(beat)} instant={Boolean(beat.hookAnchor)} />
         </Uncamera>
       )}
       {cta && (
@@ -287,7 +291,7 @@ export function DirectorStage({
             <UcoOcuWordmark height={ctaMark / WORDMARK_ASPECT} />
           </div>
           {/* a custom CTA line from the direction notes sits under the wordmark; the pill always says FOLLOW + */}
-          {kinetic && kinetic !== "FOLLOW +" && (
+          {kinetic && !repeatsOutro(kinetic) && (
             <KineticText
               text={kinetic}
               box={{ x: 60, y: STAGE_TOP + ctaMark / WORDMARK_ASPECT + 10, w: FOLLOW_PILL.x - 60 - 24, h: FOLLOW_PILL.y + FOLLOW_PILL.h - (STAGE_TOP + ctaMark / WORDMARK_ASPECT + 10) }}
@@ -455,7 +459,7 @@ function FollowHandle({ frame, reduced, tap }: { frame: number; reduced: boolean
         textShadow: "0 4px 0 #141619",
       }}
     >
-      @uco.ocu
+      {OUTRO_HANDLE}
     </div>
   );
 }
@@ -519,7 +523,9 @@ function CtaArrow({ from, color, outline, frame, reduced, tap }: { from: { x: nu
   );
 }
 
-function Wash({ color }: { color: string }) {
+function Wash({ color, light = false }: { color: string; light?: boolean }) {
+  // over an illustrated scene: a 14 % tint of the speaker's colour, no halftone dots
+  if (light) return <AbsoluteFill style={{ backgroundColor: color, opacity: 0.14 }} />;
   return (
     <AbsoluteFill>
       <AbsoluteFill style={{ backgroundColor: color, opacity: 0.55 }} />
@@ -535,7 +541,7 @@ function AngryVignette() {
 
 /**
  * Evidence Takeover: the prop and / or stat card centre stage (70 % of the canvas width, y 340..1160) and the speaker
- * in a framed corner cameo (Uco lower-left, Ocu lower-right, ending at y 1500, clear of the subtitles at 1540+),
+ * in a framed corner cameo (Uco lower-left, Ocu lower-right, ending at y 1476, clear of the subtitles at 1480+),
  * still lip-syncing, blinking and bouncing with the voice.
  */
 function TakeoverStage({ beat, frame, g, skin, reduced, label, hasProp, mouth, level, camera }: { beat: Beat; frame: number; g: number; skin: DirectorSkin; reduced: boolean; label: string | null; hasProp: boolean; mouth: MouthStage; level: number; camera: StageCamera }) {

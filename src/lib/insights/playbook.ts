@@ -42,14 +42,16 @@ export function sameRule(a: string, b: string): boolean {
 
 export type LessonPlan =
   | { kind: "reinforce"; id: string }
-  | { kind: "insert"; pause: string | null };
+  | { kind: "insert"; pause: string | null }
+  /** a Metrics rule never pushes an Owner rule out of a full playbook */
+  | { kind: "skip"; reason: string };
 
 /**
  * Where a new rule goes: an existing rule (active or paused) that says the same thing is reinforced (evidence + 1,
  * text kept); otherwise it's inserted, and when 12 are already active the weakest one is paused first: the fewest
  * pieces of evidence, a metrics rule before an owner rule at a tie, then the oldest. The cap always holds.
  */
-export function planLesson(existing: Lesson[], rule: string): LessonPlan {
+export function planLesson(existing: Lesson[], rule: string, source: LessonSource = "owner_feedback"): LessonPlan {
   const dup = existing.find((l) => sameRule(l.rule_text, rule));
   if (dup) return { kind: "reinforce", id: dup.id };
   const active = existing.filter((l) => l.status === "active");
@@ -60,6 +62,7 @@ export function planLesson(existing: Lesson[], rule: string): LessonPlan {
       Number(b.source === "metrics_insight") - Number(a.source === "metrics_insight") ||
       new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime(),
   )[0];
+  if (source === "metrics_insight" && weakest.source === "owner_feedback") return { kind: "skip", reason: "the playbook is full of Owner rules" };
   return { kind: "insert", pause: weakest.id };
 }
 
@@ -99,7 +102,10 @@ export function playbookBlock(p: PlaybookInput): string {
  */
 export const SHOW_BIBLE_GUARDRAIL = `HARD RULES (never write a rule that contradicts these; leave such a pattern out):
 - The characters are always called "Uco" and "Ocu" in full. Never shorten either name (no "Cu", "Co", "U", "O" or any nickname).
-- A script is 10 to 16 lines including the outro CTA, by format: Comedy Debate 10-12, Koran Kinetik 12-14, others up to 16. Never ask for fewer than 10 or more than 16 lines.
+- A script is 12 to 15 lines including the outro CTA, by format: Comedy Debate 12-14, Koran Kinetik 13-15, others 13-15. Never ask for fewer than 12 or more than 15 lines, and never recommend shrinking scripts.
+- The middle of every episode keeps 3-4 substantive beats (concrete Rupiah math, a real named mechanism or study, real-world stakes). Never recommend cutting them.
+- Uco and Ocu are 2D puppets with fixed poses (triumphant, defensive, shocked, angry, phone, deadpan, explaining, inspecting, thought, cta). Never recommend an animation or pose they cannot perform (lying in bed, sleeping, walking, running, dancing, eating, driving).
+- Never narrow or drop a whole editorial pillar because of one topic.
 - A thought bubble is a silent inner monologue: nobody hears it, answers it, or reacts to it, and it is never read aloud to the other character.
 - Uco and Ocu alternate (never 3 lines in a row by one speaker) and the episode ends with the outro CTA.`;
 
@@ -113,8 +119,41 @@ export function showBibleViolation(rule: string): string | null {
   if (/(^|[^\p{L}])(cu|co)([^\p{L}]|$)/iu.test(r) || /\b(nickname|shorten(ed)? (his|their|the) name)/i.test(r)) return "shortens Uco / Ocu";
   for (const m of r.matchAll(new RegExp(`${NUM}(?:\\s*(?:-|to|or)\\s*${NUM})?\\s+(?:rapid[- ]fire\\s+)?(?:dialogue\\s+)?lines?`, "gi"))) {
     const nums = [m[1], m[2]].filter(Boolean).map(asNum).filter((n) => Number.isFinite(n));
-    if (nums.some((n) => n < 10 || n > 16)) return "line count outside 10-16";
+    if (nums.some((n) => n < 12 || n > 15)) return "line count outside 12-15";
   }
   if (/thought[- ]?bubble|inner (monologue|thought)|\bthoughts?\b/i.test(r) && /\b(answer|answers|respond|responds|reply|replies|react|reacts|hear|hears|heard|aloud|out loud|overhear)/i.test(r)) return "breaks the silent thought rule";
+  if (/\b(shorter|shorten|trim|cut|reduce)\b.{0,30}\b(scripts?|episodes?|runtime|length|middle|explanations?)\b/i.test(r)) return "shrinks the script";
+  if (UNPERFORMABLE.test(r)) return "asks for an animation the 2D renderer can't perform";
+  if (/\b(only|never|stop|avoid|drop|no more|skip)\b[^.]*\b(pillar|category|health|career|economy|tech|environment|society|consumer|civic)\b[^.]*\b(topics?|episodes?|pillar)\b/i.test(r)) return "narrows an editorial pillar";
+  return null;
+}
+
+/** Poses and moves the 2D puppets don't have (they stand and gesture in fixed poses). */
+export const UNPERFORMABLE = /\b(lying|lie down|lies down|in bed|on the bed|sleep(ing|s)?|asleep|walk(ing|s)?|run(ning|s)?|jog(ging)?|danc(e|es|ing)|jump(ing|s)?|eat(ing|s)?|drink(ing|s)?|driv(e|es|ing)|swim(ming)?|sit(ting|s)? (down|on)|cook(ing|s)?|hug(ging|s)?|fight(ing|s)?)\b/i;
+
+/** The Pattern Analyst's minimum: a Metrics rule needs at least this many settled episodes behind it. */
+export const MIN_PATTERN_EPISODES = 5;
+
+/** Two rules pull in opposite directions about the same thing (shared content words, opposite polarity). */
+export function contradicts(a: string, b: string): boolean {
+  const neg = (s: string) => /\b(never|don't|do not|avoid|no|stop|without|less|fewer|shorter|slower|lower|quieter)\b/i.test(s);
+  const A = tokens(a);
+  const B = tokens(b);
+  if (!A.size || !B.size) return false;
+  let both = 0;
+  for (const w of A) if (B.has(w)) both++;
+  return both / Math.min(A.size, B.size) >= 0.5 && neg(a) !== neg(b);
+}
+
+/**
+ * Why a Pattern Analyst rule may not enter the playbook (null = fine): fewer than 5 settled episodes support it (one
+ * outlier video is never a pattern), it breaks a Show Bible hard rule, or it contradicts an Owner rule.
+ */
+export function metricsRuleProblem(rule: string, support: number, ownerRules: string[]): string | null {
+  if (!Number.isFinite(support) || support < MIN_PATTERN_EPISODES) return `supported by ${Number.isFinite(support) ? support : 0} episode(s), needs ${MIN_PATTERN_EPISODES}`;
+  const bad = showBibleViolation(rule);
+  if (bad) return bad;
+  const owner = ownerRules.find((o) => contradicts(rule, o) || sameRule(rule, o));
+  if (owner) return `contradicts or overwrites the Owner rule "${cleanRule(owner).slice(0, 80)}"`;
   return null;
 }

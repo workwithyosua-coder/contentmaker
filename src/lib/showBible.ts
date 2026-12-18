@@ -6,7 +6,9 @@ import { CARD_CATEGORIES } from "../../video/src/conceptCards";
 import { conceptBlock, recentConceptsBlock, type Concept } from "./concepts";
 import { cleanHandle } from "./voice/phonetic";
 import { SFX_NAMES, STAT_SUBLINE_MAX, type EpisodeFormat, cleanCalloutText } from "./scheduler";
-import { CTA_MAX_SECONDS, CTA_MAX_WORDS, SHARE_TRIGGER, VIRAL_SCHEMA, viralPromptBlock, type HookArchetype } from "./viralGrowthSkill";
+import { SCENES, SCENE_LABEL, asScene, type SceneId } from "../../video/src/scenes";
+import type { PillarId } from "./topics";
+import { CTA_MAX_SECONDS, CTA_MAX_WORDS, HOOK_MAX_WORDS, SHARE_TRIGGER, VIRAL_SCHEMA, viralPromptBlock, type HookArchetype } from "./viralGrowthSkill";
 
 export const CTA_HANDLE = "@UCO.OCU";
 /** The first, outro-only direction scheduled scripts carried (upgraded to showDirection() at render time). */
@@ -18,19 +20,62 @@ export const LEGACY_SHOW_DIRECTION = `CTA: FOLLOW ${CTA_HANDLE}`;
  * 12 % (≈ −18 dB) under dialogue (video/src/shared/bgm.ts), silent under inner thoughts; and natural
  * comedic timing between lines (0.30 s speaker switch, 0.24 s same speaker, 0.42 s into a visual shift).
  */
-export function showDirection(style: string = "editorial-paper-cutout"): string {
+export function showDirection(style: string = "editorial-paper-cutout", scene?: SceneId | null): string {
   return [
     LEGACY_SHOW_DIRECTION,
     style === "editorial-paper-cutout" ? "BGM: urgent" : "BGM: on",
     "BGM volume: 20%",
     "BGM off on thought",
     "Pacing: natural",
+    ...(scene ? [`Scene: ${scene}`] : []),
   ].join("\n");
+}
+
+// ------------------------------------------------------------------ the episode's illustrated scene
+/** The scene each editorial pillar plays in when Gemini names none (or an unknown one). */
+export const PILLAR_SCENE: Record<PillarId, SceneId> = {
+  career: "kantor",
+  consumer: "minimarket",
+  health: "klinik",
+  environment: "jalanan",
+  tech: "kos_ruang_tamu",
+  society: "kos_ruang_tamu",
+  economy: "meja_keuangan",
+  civic: "redaksi_koran",
+};
+/** Without a pillar (a typed seed, an affiliate product): the topic's own words pick the scene, in this order. */
+const SCENE_WORDS: [SceneId, RegExp][] = [
+  ["warkop", /\b(kopi|ngopi|warkop|warung|nongkrong|gorengan|indomie|mie|makan|sarapan|jajan|kuliner|nasi|teh|boba)\b/i],
+  ["klinik", /\b(obat|antibiotik|dokter|klinik|sakit|kesehatan|gula|tidur|vitamin|diet|jantung|gizi|mikroplastik|bpjs)\b/i],
+  ["minimarket", /\b(promo|diskon|belanja|minimarket|kasir|struk|harga|paylater|cashback|asuransi|langganan|dark pattern)\b/i],
+  ["meja_keuangan", /\b(gaji|umr|utang|cicilan|tabungan|nabung|investasi|pajak|inflasi|pensiun|kpr|dp|rupiah)\b/i],
+  ["kantor", /\b(kerja|kantor|karier|lowongan|magang|lembur|bos|atasan|gelar|kuliah|sekolah|resign|burnout)\b/i],
+  ["jalanan", /\b(macet|tol|jalan|polusi|banjir|sampah|kota|transportasi|krl|ojol|motor|satwa|hutan)\b/i],
+  ["kos_ruang_tamu", /\b(hp|aplikasi|ai|algoritma|hoaks|wa|grup|keluarga|pacar|teman|kesepian|scroll|apk|deepfake|data)\b/i],
+  ["redaksi_koran", /\b(kebijakan|uu|undang|pemerintah|dpr|pemilu|layanan publik|aturan|hak|investigasi)\b/i],
+];
+
+/**
+ * The episode's scene: Gemini's own pick when it's one of the 8, else the pillar's scene, else the first scene the
+ * topic's words point to, else the newsroom (Koran Kinetik's home). Deterministic.
+ */
+export function sceneFor(p: { scene?: unknown; pillar?: PillarId | null; topic?: string | null }): SceneId {
+  const own = asScene(p.scene);
+  if (own) return own;
+  if (p.pillar && PILLAR_SCENE[p.pillar]) return PILLAR_SCENE[p.pillar];
+  const t = p.topic ?? "";
+  return SCENE_WORDS.find(([, rx]) => rx.test(t))?.[0] ?? "redaksi_koran";
+}
+
+/** The scene a stored direction names ("Scene: warkop"), or null. */
+export function sceneOfDirection(direction: string | null | undefined): SceneId | null {
+  const m = /^\s*scene\s*:\s*([a-z_ -]+)\s*$/im.exec(direction ?? "");
+  return m ? asScene(m[1]) : null;
 }
 /** The default (Koran Kinetik) direction. */
 export const SHOW_DIRECTION = showDirection();
 /** Fewer lines than this is never accepted for a scheduled episode (after one stricter retry the slot fails). */
-export const MIN_LINES = 10;
+export const MIN_LINES = 12;
 
 export type FormatSpec = { lines: [number, number]; seconds: string; takeovers: [number, number]; thoughts: [number, number]; explainer: number; structure: string };
 
@@ -48,30 +93,30 @@ const CTA_SECONDS = String(CTA_MAX_SECONDS).replace(".", ",");
  */
 function blueprint(b: { insight: string; thoughts: string; insightTime: string; payoffTime: string; takeovers: string }): string {
   return `BLUEPRINT 5 TAHAP (wajib, urut):
-  (1) COLD STAKE HOOK, baris 1 (0:00-0:03): langsung masuk ke ketegangan nyata, kebijakan absurd, atau momen konkret, dengan prop atau callout maksimal 4 kata sejak frame pertama. Tanpa pemanasan, tanpa salam, tanpa "di video ini", tanpa premis karangan ("aturan viral", "katanya di sosmed").
+  (1) COLD STAKE HOOK, baris 1 (0:00-0:03, MAKSIMAL ${HOOK_MAX_WORDS} kata, di tengah adu argumen): langsung masuk ke ketegangan nyata, kebijakan absurd, atau momen konkret, dengan prop atau callout maksimal 4 kata sejak frame pertama. Tanpa pemanasan, tanpa salam, tanpa "di video ini", tanpa premis karangan ("aturan viral", "katanya di sosmed").
   (2) PING-PONG KONTRAS, baris 2-4: minimal 2 interjeksi kilat (3-7 kata, sekitar 1,0-1,8 detik) supaya topik serius tetap hidup, bukan kuliah datar.
-  (3) INSIGHT + BUKTI, baris ${b.insight} (${b.insightTime}): SATU mekanisme / konsep ber-NAMA yang nyata + SATU angka konkret (Rupiah, data resmi, riset) di ${b.takeovers}. MAKSIMAL 2 baris penjelasan / info berturut-turut, lalu potong dengan reaksi. DILARANG klaim balasan yang ngawur atau tidak bisa dicek.
+  (3) INSIGHT + BUKTI, baris ${b.insight} (${b.insightTime}): WAJIB 3-4 beat ISI yang substantif, jangan cuma saling ledek: (a) hitungan Rupiah yang konkret dan bisa dicek, (b) SATU mekanisme / konsep / studi ber-NAMA yang nyata, (c) taruhan dunia nyata (apa yang hilang: uang, kesehatan, waktu, karier), dengan angka kuncinya di ${b.takeovers}. MAKSIMAL 2 baris penjelasan / info berturut-turut, lalu potong dengan reaksi. DILARANG klaim balasan yang ngawur atau tidak bisa dicek.
   (4) RESET BATIN, baris ${b.thoughts}: thought: true lebih awal (BGM turun), sebaiknya Uco lalu Ocu. Keduanya membuka kontradiksi manusiawi yang nyata TENTANG TOPIK INI (bukan lelucon acak), dan tidak ada yang menjawab atau bereaksi dengan suara terhadap baris thought.
   (5) PAYOFF + CTA SHARE, 2-3 baris terakhir (${b.payoffTime}): punchline sarkas / ironis yang tajam (BUKAN ceramah moral / iklan layanan masyarakat), lalu CTA maksimal ${CTA_SECONDS} detik (${CTA_MAX_WORDS} kata): "${SHARE_CTA_EXAMPLE}"`;
 }
 
 /** The target line count for a format from the Live Studio Tunables' target (12-16, default 14): Koran Kinetik uses
- *  it inside 12-14; Comedy Debate aims 3 fewer inside 10-12 (default 11); other formats stay in their own window. */
+ *  it inside 13-15; Comedy Debate aims 1 fewer inside 12-14 (default 13); other formats stay in their own window. */
 export function targetFor(format: EpisodeFormat, tunable?: number | null): number {
   const [lo, hi] = FORMAT_SPEC[format].lines;
   const t = Number.isFinite(tunable) ? Number(tunable) : 14;
-  const want = format === "comedy_debate" ? t - 3 : t;
+  const want = format === "comedy_debate" ? t - 1 : t;
   return Math.round(Math.min(hi, Math.max(lo, want)));
 }
 export const FORMAT_SPEC: Record<EpisodeFormat, FormatSpec> = {
-  // Shorts retention: viewers dropped mid-video on 55-68 s cuts (35-58 % viewed), so the debate is 10-12 lines
+  // 10-12 line cuts shrank to hollow 38 s bickering: 12-14 lines (~48-56 s) leave room for 3-4 substantive middle beats
   comedy_debate: {
-    lines: [10, 12],
-    seconds: "38-46",
+    lines: [12, 14],
+    seconds: "48-56",
     takeovers: [1, 2],
     thoughts: [1, 2],
     explainer: 1,
-    structure: `Ketegangan sosial / perilaku yang relatable, diperdebatkan dengan tajam. ${blueprint({ insight: "5-7", thoughts: "8-9", insightTime: "0:15-0:25", payoffTime: "0:33-0:46", takeovers: "1 statCard" })}`,
+    structure: `Ketegangan sosial / perilaku yang relatable, diperdebatkan dengan tajam. ${blueprint({ insight: "5-9", thoughts: "10-11", insightTime: "0:15-0:38", payoffTime: "0:42-0:56", takeovers: "1 statCard" })}`,
   },
   affiliate: {
     lines: [13, 15],
@@ -83,12 +128,12 @@ export const FORMAT_SPEC: Record<EpisodeFormat, FormatSpec> = {
       "85% komedi, 15% produk yang masuk secara natural. (1) Baris 1 (3 detik pertama): tuduhan dingin / keluhan relatable soal MASALAH sehari-hari (problem angle), TANPA nama produk, merek, harga, atau ajakan beli; baris 2 juga tanpa pitch. (2) Debat dan eskalasi soal masalahnya. (3) Pertengahan: Ocu membawa twist sains / psikologi ber-NAMA yang menjelaskan KENAPA masalah itu terjadi, lalu baru memperkenalkan kategori produknya secara natural, dengan satu layout takeover statCard perbandingan (cara lama vs produk, angka nyata) dan prop produknya. (4) Thought bubble (reset batin / kemunafikan) lalu punchline kemunafikan sebelum penutup. (5) Baris terakhir pose cta, sekitar 4 detik, ajakan langsung: \"Ketuk keranjang kuning di bawah\" (boleh ditambah follow @uco.ocu), BUKAN \"cek bio\". Tanpa klaim palsu, tanpa diskon atau testimoni karangan.",
   },
   koran_kinetik: {
-    lines: [12, 14],
-    seconds: "48-60",
+    lines: [13, 15],
+    seconds: "55-65",
     takeovers: [2, 3],
     thoughts: [1, 2],
     explainer: 0,
-    structure: `Bedah sistem / kebijakan / data yang mendesak, langsung ke masalahnya. ${blueprint({ insight: "5-8", thoughts: "9-10", insightTime: "0:15-0:35", payoffTime: "0:48-0:60", takeovers: "2-3 statCard layout takeover yang diberi jarak (tidak pernah berurutan)" })}`,
+    structure: `Bedah sistem / kebijakan / data yang mendesak, langsung ke masalahnya. ${blueprint({ insight: "5-10", thoughts: "11-12", insightTime: "0:15-0:45", payoffTime: "0:52-0:65", takeovers: "2-3 statCard layout takeover yang diberi jarak (tidak pernah berurutan)" })}`,
   },
   diagram_taktis: {
     lines: [13, 15],
@@ -109,9 +154,10 @@ export const SHOW_SCHEMA = {
   type: "OBJECT",
   properties: {
     title: S("Judul episode, bahasa Indonesia santai, maks 8 kata"),
+    scene: { type: "STRING", enum: [...SCENES], description: "Latar ilustrasi episode (satu dari 8)" },
     propSpecs: {
       type: "ARRAY",
-      description: "2-3 prop khusus episode ini",
+      description: "1-2 prop khusus episode ini (maksimal 2)",
       items: {
         type: "OBJECT",
         properties: {
@@ -157,7 +203,7 @@ export function showSchema(viral: boolean) {
 }
 
 /**
- * The accepted line range: the format's own window (Comedy Debate 10-12, Koran Kinetik 12-14, others 13-15). The
+ * The accepted line range: the format's own window (Comedy Debate 12-14, Koran Kinetik 13-15, others 13-15). The
  * tunable target only picks a length inside it (targetFor); it never widens it. Never below MIN_LINES.
  */
 export function lineRange(format: EpisodeFormat): [number, number] {
@@ -222,9 +268,10 @@ SUARA
 - Jangan pakai em dash. Jangan mengarang kutipan, studi atau testimoni. Angka harus angka nyata yang masuk akal dan umum diketahui; kalau ragu, pakai hitungan sederhana yang bisa dicek (mis. 25 ribu x 30 hari = 750 ribu).
 
 ARAHAN VISUAL (jangan ada yang kosong)
+- scene: pilih SATU latar ilustrasi yang paling nyambung dengan topik: ${SCENES.map((x) => `"${x}" (${SCENE_LABEL[x]})`).join(", ")}.
 - Setiap baris: pose, shot (solo-uco / solo-ocu untuk pembicara, closeup-punch untuk punchline, two-shot kalau keduanya bereaksi; maksimal 3 baris berurutan dengan shot sama), sfx (boleh kosong: efek suara dipasang otomatis, hanya stamp saat stat card takeover muncul dan pop saat prop baru muncul).
 - callout 2-4 kata HURUF BESAR (MAKSIMAL 4 kata, lebih dari itu = gagal) di setiap beat penekanan (hook, angka, punchline, CTA), minimal 5 baris.
-- propSpecs: 2-3 objek KHUSUS episode ini (mis. untuk skincare: botol serum mahal, struk belanja). Setiap prompt: satu objek tunggal, bahasa Inggris, gambar ikonik TANPA tulisan sama sekali: tanpa huruf, angka, logo, label, struk/kuitansi bertulisan, atau grafik berlabel (struk = kertas panjang dengan garis-garis kosong; grafik = batang tanpa angka). Angka dan teks hanya boleh di statCard dan callout. Pasang slug-nya di field prop pada baris yang membahas objek itu, termasuk baris inspecting (Ocu memeriksa objeknya). Baris thought hanya memakai prop kalau objek itu memang yang sedang dipikirkan tokoh di baris itu (mis. saldo ATM Uco, bukan kopi Ocu dari baris sebelumnya); kalau tidak, prop "none" dan gelembungnya menampilkan 2-4 kata.
+- propSpecs: 1-2 objek KHUSUS episode ini (MAKSIMAL 2) (mis. untuk skincare: botol serum mahal, struk belanja). Setiap prompt: satu objek tunggal, bahasa Inggris, gambar ikonik TANPA tulisan sama sekali: tanpa huruf, angka, logo, label, struk/kuitansi bertulisan, atau grafik berlabel (struk = kertas panjang dengan garis-garis kosong; grafik = batang tanpa angka). Angka dan teks hanya boleh di statCard dan callout. Pasang slug-nya di field prop pada baris yang membahas objek itu, termasuk baris inspecting (Ocu memeriksa objeknya). Baris thought hanya memakai prop kalau objek itu memang yang sedang dipikirkan tokoh di baris itu (mis. saldo ATM Uco, bukan kopi Ocu dari baris sebelumnya); kalau tidak, prop "none" dan gelembungnya menampilkan 2-4 kata.
 - Minimal 75% baris punya sesuatu di layar selain karakter: prop, callout, explainerCard atau statCard. Jangan ada dua baris berturut-turut yang kosong.
 ${p.viral && p.format !== "affiliate" ? `${viralPromptBlock(p.viral)}\n` : ""}${
     p.strict?.length
@@ -394,8 +441,12 @@ const kebab = (s: string) =>
     .slice(0, 30)
     .replace(/-+$/, "");
 
-/** Gemini's propSpecs → 2-3 clean specs (kebab slugs, unique, a prompt each). Anything malformed is dropped. */
-export function parsePropSpecs(raw: unknown, max = 3): PropSpec[] {
+/** At most this many custom props per episode: each one is an image-model call (the cost audit's 6.4 %). */
+export const MAX_EPISODE_PROPS = 2;
+
+/** Gemini's propSpecs → at most 2 clean specs (kebab slugs, unique, a prompt each). Anything malformed is dropped. */
+export function parsePropSpecs(raw: unknown, max = MAX_EPISODE_PROPS): PropSpec[] {
+  max = Math.min(max, MAX_EPISODE_PROPS);
   const out: PropSpec[] = [];
   for (const r of Array.isArray(raw) ? raw : []) {
     const o = r as { slug?: unknown; prompt?: unknown };
@@ -411,6 +462,25 @@ export function parsePropSpecs(raw: unknown, max = 3): PropSpec[] {
 /** The stored prop name for an episode's spec slug: unique per episode, so two episodes never overwrite each other. */
 export function episodePropName(slug: string, episodeId: string): string {
   return `${kebab(slug).slice(0, 30)}-${episodeId.replace(/[^0-9a-f]/g, "").slice(0, 6)}`;
+}
+
+/**
+ * Props an earlier run of the same slot already generated (status "done"), by spec slug: a retry or a regenerated
+ * script that asks for the same slug reuses that stored image instead of paying for a new one.
+ */
+export function reusableProps(previous: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const p of Array.isArray(previous) ? previous : []) {
+    const o = p as { slug?: unknown; name?: unknown; status?: unknown };
+    const slug = kebab(String(o?.slug ?? ""));
+    if (o?.status === "done" && slug && typeof o.name === "string" && o.name && !out.has(slug)) out.set(slug, o.name);
+  }
+  return out;
+}
+
+/** Each spec's stored prop name: a reusable one for an unchanged slug, else a fresh per-episode name. */
+export function propNamesFor(specs: PropSpec[], episodeId: string, reuse: Map<string, string> = new Map()): Record<string, string> {
+  return Object.fromEntries(specs.map((p) => [p.slug, reuse.get(p.slug) ?? episodePropName(p.slug, episodeId)]));
 }
 
 /** Remaps each line's prop from the spec slug to the stored name (lines naming no spec keep their tag). */

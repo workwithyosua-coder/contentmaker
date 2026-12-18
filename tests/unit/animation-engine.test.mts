@@ -225,7 +225,8 @@ test("speech onset: found from the loudness envelope; the whole beat without one
 
 test("subtitles stay hidden until the voice starts (and during the whip in), and words are timed across the spoken frames", () => {
   const e = env(20, 100, 30);
-  const [b] = buildBeats([line({ speaker: "uco", text: "Mie pedas itu kemenangan", subtitle: "Spicy noodles are a total victory for everyone", frames: 150, envelope: e })], exact);
+  // the subtitle is the Indonesian line itself (bold kinetic captions for muted viewers)
+  const [b] = buildBeats([line({ speaker: "uco", text: "Mie pedas level sepuluh itu kemenangan buat semua orang", subtitle: "Spicy noodles are a total victory for everyone", frames: 150, envelope: e })], exact);
   assert.equal(b.speechStart, 20);
   assert.equal(b.speechEnd, 120);
   assert.equal(subtitleVisible(b, 19, 0), false);
@@ -262,12 +263,12 @@ test("callouts land when the voice starts; script SFX stay silent; an angry deli
   assert.deepEqual(impactShake(18, 12), { x: 0, y: 0 });
 });
 
-test("subtitle pill stays inside y 1540..1630 for every chunk and never touches the takeover cameo", () => {
-  assert.deepEqual([SUBTITLE_BAND.top, SUBTITLE_BAND.bottom], [1540, 1630]);
+test("subtitle pill stays inside y 1480..1620 for every chunk and never touches the takeover cameo", () => {
+  assert.deepEqual([SUBTITLE_BAND.top, SUBTITLE_BAND.bottom], [1480, 1620]);
   const samples = ["Ok.", "Level 10 spicy noodles", "Your brain is flooded with endorphins", "WWWWWWWW WWWWWWWW WWWWWWWW WWWWWWWW", "So blended nasi padang tastes good too?"];
   for (const t of samples) {
     const { pill, size } = subtitleLayout(t);
-    assert.ok(pill.y >= 1540 && pill.y + pill.h <= 1630, `${t}: ${JSON.stringify(pill)}`);
+    assert.ok(pill.y >= 1480 && pill.y + pill.h <= 1620, `${t}: ${JSON.stringify(pill)}`);
     assert.ok(pill.x >= 60 && pill.x + pill.w <= 940, `${t}: x`);
     assert.ok(size >= 28, `${t}: readable size ${size}`);
     for (const who of ["uco", "ocu"] as const) assert.ok(cameoBox(who).y + cameoBox(who).h < pill.y, `${who} cameo above the subtitles`);

@@ -49,7 +49,23 @@ export const YT_TITLE_MAX = 60;
  * Short anyway): #Shorts leads the description hashtags instead.
  */
 export function youtubeTitle(c: PlatformCaptions["youtube"]) {
-  return clipWords(c.title.replace(/#[\p{L}\p{N}_]+/gu, " ").replace(/\s+/g, " ").trim(), YT_TITLE_MAX);
+  return shortsTitle(c.title);
+}
+
+/**
+ * Every YouTube title on its way out (the generated one, a hand edit in the publish panel, an older queued post, the
+ * upload's own fallback): "#shorts" in any case and any other hashtag stripped, a dangling "|" / "-" / "·" left by
+ * the cut removed, at most 60 characters cut at a word. "#Shorts" leaked into live titles through the hand-edited
+ * title path and the uploader's "Uco & Ocu #Shorts" fallback; both now come through here.
+ */
+export function shortsTitle(raw: string | null | undefined, fallback = "Uco & Ocu"): string {
+  const t = String(raw ?? "")
+    .replace(/#\s*shorts\b/gi, " ")
+    .replace(/#[\p{L}\p{N}_]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s|·•:,;-]+|[\s|·•:,;-]+$/g, "")
+    .trim();
+  return clipWords(t || fallback, YT_TITLE_MAX);
 }
 
 /** The YouTube description hashtags, at the end: #Shorts first, then up to 5 topic tags. */

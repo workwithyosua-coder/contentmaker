@@ -85,7 +85,8 @@ export const SPOKEN_WORDS_PER_SECOND = 2.2;
 export const CTA_MAX_SECONDS = 3.5;
 /** At the measured pace, 3.5 s holds 7 spoken words: "Kirim ke temen yang hobi antibiotik!" */
 export const CTA_MAX_WORDS = Math.floor(CTA_MAX_SECONDS * SPOKEN_WORDS_PER_SECOND);
-export const HOOK_MAX_WORDS = 12;
+/** Line 1 is a mid-argument hook said in the first 3 s: at most 8 words. */
+export const HOOK_MAX_WORDS = 8;
 export const HOOK_CALLOUT_MAX_WORDS = 4;
 export const SEARCH_KEYWORDS_RANGE: [number, number] = [3, 5];
 /** A line is readable with the sound off when it carries on-screen text; this share of lines is the target. */

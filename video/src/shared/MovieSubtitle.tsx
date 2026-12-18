@@ -4,7 +4,8 @@ import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
 import type { Beat, SubtitleChunk } from "../beats";
 import { ACTIVE_WORD, SUBTITLE_BAND, activeWord, subtitleLayout, subtitleVisible } from "./motion";
 
-// Kinetic English subtitles in the true lower safe zone (x 60..940, y 1540..1630): under both characters' hands and
+// Bold kinetic Indonesian subtitles (the English translation only on request) in the lower safe zone (x 60..940,
+// y 1480..1620): strictly below the characters' mouths, under their hands and
 // folded arms, above the platforms' bottom controls and caption text. One 3–5 word chunk at a time on a compact dark
 // pill, over a soft dark scrim along the bottom of the frame, so white text and the warm-yellow spoken word stay
 // readable on the paper and HUD styles alike. A chunk never shows before the voice starts, nor while its beat is
@@ -69,6 +70,9 @@ export function MovieSubtitle({ chunks, frame, reduced, italic = false }: { chun
         color: "#FFFFFF",
         letterSpacing: 0.3,
         textShadow: "0 2px 0 rgba(0,0,0,0.55)",
+        // a dark outline on every letter, so the words also hold up where the pill sits over a busy scene
+        WebkitTextStroke: "2px rgba(8, 12, 24, 0.9)",
+        paintOrder: "stroke fill",
         whiteSpace: "nowrap",
       }}
     >

@@ -64,25 +64,25 @@ const clean = (lines: DraftLine[], fresh: string[] = []) => withCta(sanitizeScri
 /** A comedy debate of n lines with its one receipt (a takeover stat card) on line 6. */
 const debate = (n: number) => draft(n, (i) => (i === 5 ? { layout: "takeover", statCard: "900 RIBU | SEBULAN BUAT SERUM" } : {}));
 
-test("Show Bible lengths: Comedy Debate 10-12 lines (38-46 s), Koran Kinetik 12-14 (48-60 s) with 2-3 takeovers; never under 10", () => {
-  assert.deepEqual([FORMAT_SPEC.comedy_debate.lines, FORMAT_SPEC.comedy_debate.seconds, FORMAT_SPEC.comedy_debate.takeovers], [[10, 12], "38-46", [1, 2]]);
-  assert.deepEqual([FORMAT_SPEC.koran_kinetik.lines, FORMAT_SPEC.koran_kinetik.seconds, FORMAT_SPEC.koran_kinetik.takeovers], [[12, 14], "48-60", [2, 3]]);
+test("Show Bible lengths: Comedy Debate 12-14 lines (48-56 s), Koran Kinetik 13-15 (55-65 s) with 2-3 takeovers; never under 12", () => {
+  assert.deepEqual([FORMAT_SPEC.comedy_debate.lines, FORMAT_SPEC.comedy_debate.seconds, FORMAT_SPEC.comedy_debate.takeovers], [[12, 14], "48-56", [1, 2]]);
+  assert.deepEqual([FORMAT_SPEC.koran_kinetik.lines, FORMAT_SPEC.koran_kinetik.seconds, FORMAT_SPEC.koran_kinetik.takeovers], [[13, 15], "55-65", [2, 3]]);
   assert.deepEqual(FORMAT_SPEC.affiliate.lines, [13, 15], "the Affiliate Debate keeps its length");
-  assert.equal(MIN_LINES, 10);
-  assert.deepEqual(showBibleProblems(clean(debate(11)), "comedy_debate"), [], "an 11-line debate with one receipt passes");
-  // the 9-line "Skincare Mahal Investasi Wajah" kind of draft is rejected
-  assert.match(showBibleProblems(clean(debate(9)), "comedy_debate").join("; "), /only 9 lines \(needs 10-12\)/);
-  // a 13-line debate is now too long for the 38-46 s cut
-  assert.match(showBibleProblems(clean(debate(13)), "comedy_debate").join("; "), /13 lines \(max 12, about 38-46 s\)/);
+  assert.equal(MIN_LINES, 12);
+  assert.deepEqual(showBibleProblems(clean(debate(13)), "comedy_debate"), [], "a 13-line debate with one receipt passes");
+  // the hollow 10-11 line cut is rejected now
+  assert.match(showBibleProblems(clean(debate(11)), "comedy_debate").join("; "), /only 11 lines \(needs 12-14\)/);
+  // a 15-line debate is too long for the 48-56 s cut
+  assert.match(showBibleProblems(clean(debate(15)), "comedy_debate").join("; "), /15 lines \(max 14, about 48-56 s\)/);
   // a debate needs its receipt: ONE insight on a takeover stat card
-  assert.match(showBibleProblems(clean(draft(11)), "comedy_debate").join("; "), /0 takeover stat card\(s\) \(needs 1-2\)/);
+  assert.match(showBibleProblems(clean(draft(13)), "comedy_debate").join("; "), /0 takeover stat card\(s\) \(needs 1-2\)/);
   // Koran Kinetik without takeovers is rejected; with 2 spaced ones it passes; 15 lines is too long
-  const k = draft(13, (i) => (i === 0 ? { pose: "angry" } : {}));
+  const k = draft(14, (i) => (i === 0 ? { pose: "angry" } : {}));
   assert.match(showBibleProblems(clean(k), "koran_kinetik").join("; "), /0 takeover stat card\(s\) \(needs 2-3\)/);
   const k2 = (n: number) => draft(n, (i) => ([3, 8].includes(i) ? { layout: "takeover", statCard: "900 RIBU | SEBULAN BUAT SERUM" } : {}));
-  assert.deepEqual(showBibleProblems(clean(k2(13)), "koran_kinetik"), []);
-  assert.match(showBibleProblems(clean(k2(15)), "koran_kinetik").join("; "), /15 lines \(max 14, about 48-60 s\)/);
-  assert.match(showBibleProblems(clean(k2(11)), "koran_kinetik").join("; "), /only 11 lines \(needs 12-14\)/);
+  assert.deepEqual(showBibleProblems(clean(k2(14)), "koran_kinetik"), []);
+  assert.match(showBibleProblems(clean(k2(16)), "koran_kinetik").join("; "), /16 lines \(max 15, about 55-65 s\)/);
+  assert.match(showBibleProblems(clean(k2(12)), "koran_kinetik").join("; "), /only 12 lines \(needs 13-15\)/);
 });
 
 test("Show Bible content checks: thought twist, explainer card, callouts, SFX, the share-first outro CTA", () => {
@@ -144,7 +144,7 @@ test("a short script is retried once with the problems spelled out; the better a
   assert.equal(betterAttempt(short, longerFlawed), longerFlawed, "more lines beat fewer");
   const prompt = showBiblePrompt({ format: "comedy_debate", label: "Comedy Debate", brief: "b", seed: "Skincare mahal", bankProps: "", strict: ["only 9 lines (needs 14-16)"] });
   assert.match(prompt, /PERCOBAAN SEBELUMNYA DITOLAK karena: only 9 lines \(needs 14-16\)/);
-  assert.match(prompt, /10-12 baris termasuk outro CTA \(sekitar 38-46 detik\), targetkan 11 baris/);
+  assert.match(prompt, /12-14 baris termasuk outro CTA \(sekitar 48-56 detik\), targetkan 13 baris/);
   assert.match(prompt, /lo\/gue/);
   assert.match(prompt, /wajib demi investasi masa depan wajah" = salah/);
   assert.match(prompt, /FOLLOW|follow @UCO\.OCU|@UCO\.OCU/i);
@@ -152,12 +152,12 @@ test("a short script is retried once with the problems spelled out; the better a
   const src = fs.readFileSync(path.join(ROOT, "src/lib/scheduler-server.ts"), "utf8");
   assert.match(src, /for \(const strict of \[false, true\]\) \{\s*if \(strict && best && !best\.problems\.length\) break;/);
   assert.match(src, /await write\(strict \? \(prev\?\.problems \?\? \[/);
-  assert.match(src, /const formatMin = lineRange\(format\)\[0\];/, "the floor is the format's own minimum (Comedy Debate 10, Koran Kinetik 12)");
+  assert.match(src, /const formatMin = lineRange\(format\)\[0\];/, "the floor is the format's own minimum (Comedy Debate 12, Koran Kinetik 13)");
   assert.match(src, /if \(best\.lines\.length < formatMin\) throw new Error\(`Gemini wrote only/);
-  assert.match(src, /\$\{showDirection\(r\.visual_style\)\}, true, now\(\)\)/, "every scheduled script carries the FOLLOW @UCO.OCU outro (and BGM, pacing)");
+  assert.match(src, /\$\{showDirection\(r\.visual_style, best\.scene\)\}, true, now\(\)\)/, "every scheduled script carries the FOLLOW @UCO.OCU outro (and BGM, pacing)");
 });
 
-test("fresh props: 2-3 clean specs, stored per episode, mapped onto the beats; a failed one becomes none", () => {
+test("fresh props: at most 2 clean specs, stored per episode, mapped onto the beats; a failed one becomes none", () => {
   const specs = parsePropSpecs([
     { slug: "Serum Mahal!", prompt: "a tiny luxury serum bottle with a gold dropper" },
     { slug: "struk-belanja", prompt: "a long shopping receipt" },
@@ -165,9 +165,10 @@ test("fresh props: 2-3 clean specs, stored per episode, mapped onto the beats; a
     { slug: "x", prompt: "too short a slug" },
     { slug: "kaca-pembesar", prompt: "" },
     { slug: "cermin-retak", prompt: "a cracked hand mirror" },
-    { slug: "fourth-one", prompt: "never kept, max 3" },
+    { slug: "fourth-one", prompt: "never kept, max 2" },
   ]);
-  assert.deepEqual(specs.map((s) => s.slug), ["serum-mahal", "struk-belanja", "cermin-retak"]);
+  assert.deepEqual(specs.map((s) => s.slug), ["serum-mahal", "struk-belanja"], "at most 2 custom props per episode");
+  assert.equal(parsePropSpecs([{ slug: "aaa", prompt: "one thing" }, { slug: "bbb", prompt: "two things" }, { slug: "ccc", prompt: "three things" }], 5).length, 2, "the cap holds whatever max is asked");
   assert.deepEqual(parsePropSpecs(null), []);
   const name = episodePropName("serum-mahal", EP);
   assert.equal(name, "serum-mahal-1a2b3c");

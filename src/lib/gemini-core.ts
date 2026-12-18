@@ -117,18 +117,86 @@ export function parseSeeds(text: string, max: number): string[] {
     .slice(0, max);
 }
 
-/**
- * The image model's generateContent body: the style reference images first (inline base64), then the prompt;
- * IMAGE output, 1K, square.
- */
-export function imageRequestBody(prompt: string, refs: { mime: string; data: Uint8Array }[] = []) {
+// ------------------------------------------------------------------ cost hardening: thinking caps and usage
+// The 15-day billing audit (December 2026): gemini-3.8-flash text OUTPUT was 49.5 % of the bill, almost all of it
+// unbounded thinking tokens on calls that only fill a JSON schema, and the image model 6.4 % on text output nobody
+// reads. So every call names how much it may think:
+//   utility  topic seeds, the QA audit, the caption pack, the Pattern Analyst, the review distiller: the lowest
+//            setting gemini-3.8-flash accepts. It refuses thinkingLevel "minimal" and a 0 budget (it can't turn
+//            thinking off), so "low" is the floor.
+//   script   the Show Bible script (with its viral brief): a hard budget of 1024 thinking tokens, enough to keep the
+//            beats sharp, never a runaway.
+//   image    the prop image: IMAGE output only (no TEXT part to pay for) and "minimal" thinking.
+// A model that refuses a thinking setting (400 naming thinking) is asked again with the next one down the list, ending
+// with no thinkingConfig at all, so a model change never breaks a slot.
+export type ThinkingKind = "utility" | "script" | "image";
+export type ThinkingConfig = { thinkingBudget?: number; thinkingLevel?: "minimal" | "low" | "medium" | "high"; includeThoughts?: boolean };
+/** The bounded thinking budget for Show Bible scripts (512-1024 keeps the script sharp without runaway reasoning). */
+export const SCRIPT_THINKING_BUDGET = 1024;
+export const THINKING: Record<ThinkingKind, ThinkingConfig> = {
+  utility: { thinkingLevel: "low", includeThoughts: false },
+  script: { thinkingBudget: SCRIPT_THINKING_BUDGET, includeThoughts: false },
+  image: { thinkingLevel: "minimal", includeThoughts: false },
+};
+
+/** The thinking settings to try in order for a call (its own, then "low", then none): never an unbounded default first. */
+export function thinkingChain(kind: ThinkingKind): (ThinkingConfig | null)[] {
+  const own = THINKING[kind];
+  const low = THINKING.utility;
+  return own.thinkingLevel === low.thinkingLevel && own.thinkingBudget === undefined ? [own, null] : [own, low, null];
+}
+
+/** Gemini refused the thinkingConfig itself (an unsupported level or budget), not the prompt, key or quota. */
+export function isThinkingConfigError(status: number, detail: string): boolean {
+  return status === 400 && /thinking/i.test(detail);
+}
+
+/** The text model's generateContent body: the prompt, the temperature, JSON mode with a schema, and the thinking cap. */
+export function textRequestBody(prompt: string, opts: { schema?: Record<string, unknown>; temperature?: number; thinking?: ThinkingConfig | null } = {}) {
   return {
-    contents: [{ role: "user", parts: [...refs.map((r) => ({ inlineData: { mimeType: r.mime, data: Buffer.from(r.data).toString("base64") } })), { text: prompt }] }],
-    generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: "1:1", imageSize: "1K" } },
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: opts.temperature ?? 0.9,
+      ...(opts.schema ? { responseMimeType: "application/json", responseSchema: opts.schema } : {}),
+      ...(opts.thinking ? { thinkingConfig: opts.thinking } : {}),
+    },
   };
 }
 
-type ImageAnswer = { candidates?: { content?: { parts?: { text?: string; inlineData?: { data?: string; mimeType?: string } }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string } };
+/** One call's token counts (usageMetadata): what goes in the slot run log and the spend audit. */
+export type GeminiUsage = { model: string; input: number; output: number; thinking: number };
+type UsageMetadata = { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
+export function usageOf(model: string, u: UsageMetadata | null | undefined): GeminiUsage {
+  const n = (v: unknown) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
+  return { model, input: n(u?.promptTokenCount), output: n(u?.candidatesTokenCount), thinking: n(u?.thoughtsTokenCount) };
+}
+
+/** A running total of a slot's Gemini calls, and its one-line summary for the run log. */
+export function usageTally() {
+  const calls: GeminiUsage[] = [];
+  return {
+    add: (u: GeminiUsage) => void calls.push(u),
+    calls,
+    line(props?: { made: number; reused: number }): string {
+      const sum = (k: "input" | "output" | "thinking") => calls.reduce((a, c) => a + c[k], 0);
+      const p = props ? `; props: ${props.made} to generate, ${props.reused} reused` : "";
+      return `Gemini usage: ${calls.length} text call(s), ${sum("input")} input / ${sum("output")} output / ${sum("thinking")} thinking tokens${p}`;
+    },
+  };
+}
+
+/**
+ * The image model's generateContent body: the style reference images first (inline base64), then the prompt;
+ * IMAGE output only (no TEXT modality: a text part is billed and thrown away), 1K, square, minimal thinking.
+ */
+export function imageRequestBody(prompt: string, refs: { mime: string; data: Uint8Array }[] = [], thinking: ThinkingConfig | null = THINKING.image) {
+  return {
+    contents: [{ role: "user", parts: [...refs.map((r) => ({ inlineData: { mimeType: r.mime, data: Buffer.from(r.data).toString("base64") } })), { text: prompt }] }],
+    generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: "1:1", imageSize: "1K" }, ...(thinking ? { thinkingConfig: thinking } : {}) },
+  };
+}
+
+type ImageAnswer = { candidates?: { content?: { parts?: { text?: string; inlineData?: { data?: string; mimeType?: string } }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string }; usageMetadata?: UsageMetadata };
 
 /** The generated image from the model's answer (the first inline image part, whatever comes before it), or why not. */
 export function extractImage(j: ImageAnswer): { data: Buffer; mime: string } | { error: string } {

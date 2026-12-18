@@ -6,7 +6,7 @@ import { youtubeUpload, type UploadStep } from "./youtubeUpload";
 import { getObject, signedUrl } from "../storage";
 import { PRESIGN } from "../r2";
 import { accessTokenFor as youtubeToken } from "../sync/youtube";
-import type { ApiPlatform, PublishPlatform } from "./captions";
+import { shortsTitle, type ApiPlatform, type PublishPlatform } from "./captions";
 
 // One adapter per platform. Each is a small step machine: advance() does the next piece of work and says what comes
 // next, so slow platform processing is polled by the worker instead of blocking a request. Progress is saved in `step`
@@ -59,7 +59,7 @@ async function youtube(p: PublicationRow): Promise<Advance> {
     token,
     bytes: new Uint8Array(bytes),
     step: p.step as UploadStep,
-    meta: { title: p.caption.title ?? "Uco & Ocu #Shorts", description: p.caption.text, tags: p.caption.tags ?? [], privacy: p.settings.privacy ?? "public" },
+    meta: { title: shortsTitle(p.caption.title), description: p.caption.text, tags: p.caption.tags ?? [], privacy: p.settings.privacy ?? "public" },
   });
 }
 
