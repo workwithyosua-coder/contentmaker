@@ -192,7 +192,7 @@ export async function saveReview(input: { episodeId: string; rating: unknown; ta
   if (notes) {
     try {
       const existing = (await listLessons()).map((l) => l.rule_text);
-      const d = await geminiJson<{ category: string; rule: string }>(distillPrompt({ rating, tags, notes, existing }), RULE_SCHEMA, { temperature: 0.3 });
+      const d = await geminiJson<{ category: string; rule: string }>(distillPrompt({ rating, tags, notes, existing }), RULE_SCHEMA, { temperature: 0.3, thinking: "utility" });
       const learned = await learnLesson(asCategory(d.category), d.rule, "owner_feedback");
       rule = learned.rule;
       ruleNote = learned.reinforced ? "Matches an existing rule, so that rule gained evidence." : learned.paused ? `The playbook was full, so the weakest rule was paused: "${learned.paused}".` : null;
@@ -420,7 +420,7 @@ export async function analyzePatterns(now = new Date()): Promise<string | null> 
   if (scored.length < ANALYSIS_MIN_NEW) return null;
   const { top, bottom } = quartiles(scored);
   const existing = (await listLessons()).map((l) => l.rule_text);
-  const out = await geminiJson<{ rules?: { category: string; rule: string }[] }>(analystPrompt(top, bottom, existing), INSIGHT_SCHEMA, { temperature: 0.3 });
+  const out = await geminiJson<{ rules?: { category: string; rule: string }[] }>(analystPrompt(top, bottom, existing), INSIGHT_SCHEMA, { temperature: 0.3, thinking: "utility" });
   const learned: string[] = [];
   for (const r of (out.rules ?? []).slice(0, 4)) {
     if (!cleanRule(r.rule)) continue;
