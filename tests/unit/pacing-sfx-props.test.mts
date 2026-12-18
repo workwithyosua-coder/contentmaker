@@ -76,7 +76,7 @@ test("the image request: refs as valid base64 inlineData, then the prompt, IMAGE
   assert.equal(Buffer.from((body.contents[0].parts[0] as { inlineData: { data: string } }).inlineData.data, "base64").subarray(0, 4).toString("hex"), "89504e47");
   assert.deepEqual(body.contents[0].parts.at(-1), { text: "A serum bottle" });
   assert.deepEqual(body.generationConfig.responseModalities, ["IMAGE"]);
-  assert.match(read("src/lib/gemini-text.ts"), /\(thinking\) => imageRequestBody\(prompt, refs, thinking\)[\s\S]*?fetch\(`\$\{API\(\)\}\/models\/\$\{model\}:generateContent`, \{[\s\S]*?body: JSON\.stringify\(body\)/);
+  assert.match(read("src/lib/gemini-text.ts"), /fetch\(`\$\{API\(\)\}\/models\/\$\{model\}:generateContent`, \{[\s\S]*?body: JSON\.stringify\(imageRequestBody\(prompt, refs, THINKING\.image\)\)/);
   assert.match(read("src/lib/gemini-text.ts"), /"https:\/\/generativelanguage\.googleapis\.com\/v1beta"/);
 });
 

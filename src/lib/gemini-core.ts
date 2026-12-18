@@ -119,65 +119,19 @@ export function parseSeeds(text: string, max: number): string[] {
 
 // ------------------------------------------------------------------ cost hardening: thinking caps and token usage
 // The Dec 4-18 billing audit: gemini-3.8-flash text OUTPUT was 49.5 % of the bill (unbounded thinking tokens on calls
-// that only fill a JSON schema) and the image model's text output another 6.4 %. So every call says how much it may
-// think, as a list tried in order. The first entry is the cap we want; a 400 that names thinking (the model refuses
-// that field or value) moves to the next entry, ending with no thinkingConfig at all, so a model change can never
-// break a slot. Only one of thinkingBudget / thinkingLevel is ever sent (both together is a 400).
+// that only fill a JSON schema) and the image model's text output another 6.4 %. So every call sends an explicit
+// thinkingLevel (Gemini 3+: thinkingBudget is deprecated and never sent; sending both is a 400):
 //   utility  topic seeds, the Pre-Render QA audit, the caption pack, the Director's Review distiller, the Pattern
-//            Analyst: thinkingBudget 0 (off), then thinkingLevel "minimal", then "low"
-//   script   the Show Bible script with its viral brief, and its single QA rewrite: thinkingBudget 1024, then "low"
-//   image    the prop image: thinkingLevel "minimal" (IMAGE output only, see imageRequestBody)
+//            Analyst: LOW (gemini-3.8-flash supports LOW / MEDIUM / HIGH; MEDIUM is its default)
+//   script   the Show Bible script with its viral brief, and its single QA rewrite: LOW as well
+//   image    the prop image (gemini-nano-banana-2.1, default MEDIUM): MINIMAL, no thought parts, IMAGE output only
 export type ThinkingKind = "utility" | "script" | "image";
-export type ThinkingConfig = { thinkingBudget: number } | { thinkingLevel: "minimal" | "low" };
-/** The Show Bible script's thinking budget: enough for sharp beats inside a JSON schema, never a runaway. */
-export const SCRIPT_THINKING_BUDGET = 1024;
-export const THINKING: Record<ThinkingKind, readonly (ThinkingConfig | null)[]> = {
-  utility: [{ thinkingBudget: 0 }, { thinkingLevel: "minimal" }, { thinkingLevel: "low" }, null],
-  script: [{ thinkingBudget: SCRIPT_THINKING_BUDGET }, { thinkingLevel: "low" }, null],
-  image: [{ thinkingLevel: "minimal" }, null],
+export type ThinkingConfig = { thinkingLevel: "MINIMAL" | "LOW" | "MEDIUM" | "HIGH"; includeThoughts?: boolean };
+export const THINKING: Record<ThinkingKind, ThinkingConfig> = {
+  utility: { thinkingLevel: "LOW" },
+  script: { thinkingLevel: "LOW" },
+  image: { thinkingLevel: "MINIMAL", includeThoughts: false },
 };
-
-/** Gemini refused the thinkingConfig itself (an unsupported field or value), not the prompt, key or quota. */
-export function isThinkingConfigError(status: number, detail: string): boolean {
-  return status === 400 && /thinking/i.test(detail);
-}
-
-// which entry of a chain a model last accepted (per server instance), so a refused setting costs one 400 per model, not
-// one per call
-const accepted = new Map<string, number>();
-export const resetThinkingMemo = () => accepted.clear();
-
-/** What postWithThinking needs from a fetch Response. */
-type PostResponse = { ok: boolean; status: number; text(): Promise<string>; json(): Promise<unknown> };
-
-/**
- * One generateContent POST with the call's thinking cap, stepping down the chain on a thinking 400 (and remembering
- * the step for that model). A network error is thrown as is; any other HTTP error comes back with Gemini's message.
- */
-export async function postWithThinking(
-  model: string,
-  kind: ThinkingKind,
-  body: (thinking: ThinkingConfig | null) => unknown,
-  post: (body: unknown) => Promise<PostResponse>,
-  log: (msg: string) => void = (m) => console.warn(m),
-): Promise<{ ok: true; json: unknown; thinking: ThinkingConfig | null } | { ok: false; status: number; detail: string }> {
-  const chain = THINKING[kind];
-  const memo = `${model}|${kind}`;
-  for (let i = accepted.get(memo) ?? 0; i < chain.length; i++) {
-    const res = await post(body(chain[i]));
-    if (res.ok) {
-      accepted.set(memo, i);
-      return { ok: true, json: await res.json(), thinking: chain[i] };
-    }
-    const detail = geminiErrorDetail(res.status, await res.text().catch(() => ""));
-    if (isThinkingConfigError(res.status, detail) && i < chain.length - 1) {
-      log(`[gemini] ${model} refused thinkingConfig ${JSON.stringify(chain[i])} (${detail}); using ${JSON.stringify(chain[i + 1] ?? "none")}`);
-      continue;
-    }
-    return { ok: false, status: res.status, detail };
-  }
-  return { ok: false, status: 0, detail: "no thinking setting left to try" };
-}
 
 /** The text model's generateContent body: the prompt, the temperature, JSON mode with a schema, and the thinking cap. */
 export function textRequestBody(prompt: string, opts: { schema?: Record<string, unknown>; temperature?: number; thinking?: ThinkingConfig | null } = {}) {
@@ -214,9 +168,9 @@ export function usageTally() {
 
 /**
  * The image model's generateContent body: the style reference images first (inline base64), then the prompt;
- * IMAGE output only (a TEXT part is billed and thrown away), 1K, square, and the thinking cap (minimal by default).
+ * IMAGE output only (a TEXT part is billed and thrown away), 1K, square, and MINIMAL thinking (overrides the MEDIUM default).
  */
-export function imageRequestBody(prompt: string, refs: { mime: string; data: Uint8Array }[] = [], thinking: ThinkingConfig | null = THINKING.image[0]) {
+export function imageRequestBody(prompt: string, refs: { mime: string; data: Uint8Array }[] = [], thinking: ThinkingConfig | null = THINKING.image) {
   return {
     contents: [{ role: "user", parts: [...refs.map((r) => ({ inlineData: { mimeType: r.mime, data: Buffer.from(r.data).toString("base64") } })), { text: prompt }] }],
     generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: "1:1", imageSize: "1K" }, ...(thinking ? { thinkingConfig: thinking } : {}) },

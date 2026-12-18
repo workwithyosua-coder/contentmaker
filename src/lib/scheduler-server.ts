@@ -430,7 +430,7 @@ export async function suggestTopics(s: Pick<ScheduleRow, "user_id" | "topic_hint
   const recent = [...titles.map((r) => r.t), ...seeds.map((r) => r.t)];
   const pillars = pickPillars(formats, seeds.map((r) => pillarOfSource(r.src)));
   const slots = formats.map((f, i) => ({ format: f, pillar: pillars[i], formatLabel: FORMATS[f === "affiliate" ? "comedy_debate" : f].label }));
-  // a structured utility call: thinking off (gemini-core.ts THINKING.utility)
+  // a structured utility call: thinkingLevel LOW (gemini-core.ts THINKING.utility)
   const { text, model, usage } = await geminiText(topicPrompt({ slots, recent, hint: s.topic_hint }), { schema: SEED_SCHEMA, temperature: 0.95, thinking: "utility" });
   console.log(`[scheduler] topic suggester (${model}): ${usage.input} input / ${usage.output} output / ${usage.thoughts} thoughts tokens`);
   const suggested = parseSeeds(text, formats.length);
@@ -672,7 +672,7 @@ export async function scriptSlot(
         concepts: { target: targetConcepts, recent: recentConcepts },
       }),
       showSchema(paced),
-      // the Show Bible script (and its single QA rewrite) thinks inside a bounded budget (gemini-core.ts THINKING.script)
+      // the Show Bible script (and its single QA rewrite) thinks at thinkingLevel LOW (gemini-core.ts THINKING.script)
       { temperature, thinking: "script", onUsage: usage.add },
     );
     const props = parsePropSpecs(draft.propSpecs); // at most 2 (MAX_EPISODE_PROPS)

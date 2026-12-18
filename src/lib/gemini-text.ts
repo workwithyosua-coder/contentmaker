@@ -2,14 +2,15 @@ import "server-only";
 import {
   GEMINI_KEY_MISSING,
   GeminiError,
+  THINKING,
   extractImage,
   geminiApiKey,
+  geminiErrorDetail,
   geminiImageModel,
   geminiTextModels,
   imageRequestBody,
   isModelError,
   parseGeminiJson,
-  postWithThinking,
   textRequestBody,
   usageOf,
   type GeminiUsage,
@@ -27,7 +28,7 @@ const API = () => process.env.GEMINI_API_BASE?.trim() || "https://generativelang
 export type TextOpts = {
   schema?: Record<string, unknown>;
   temperature?: number;
-  /** how much the model may think: "utility" (off, the default) or "script" (a bounded 1024-token budget) */
+  /** how much the model may think: "utility" (the default) or "script"; both thinkingLevel LOW (gemini-core.ts THINKING) */
   thinking?: Exclude<ThinkingKind, "image">;
   /** called with the answer's token counts (input / output / thoughts), for the slot's run-log summary */
   onUsage?: (u: GeminiUsage) => void;
@@ -43,32 +44,27 @@ export async function geminiText(prompt: string, opts: TextOpts = {}): Promise<{
   const models = geminiTextModels();
   let last: GeminiError | null = null;
   for (const model of models) {
-    let got: Awaited<ReturnType<typeof postWithThinking>>;
+    let res: Response;
     try {
-      got = await postWithThinking(
-        model,
-        opts.thinking ?? "utility",
-        (thinking) => textRequestBody(prompt, { schema: opts.schema, temperature: opts.temperature, thinking }),
-        (body) =>
-          fetch(`${API()}/models/${model}:generateContent`, {
-            method: "POST",
-            headers: { "x-goog-api-key": key.key, "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-            signal: AbortSignal.timeout(120_000),
-          }),
-      );
+      res = await fetch(`${API()}/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "x-goog-api-key": key.key, "Content-Type": "application/json" },
+        body: JSON.stringify(textRequestBody(prompt, { schema: opts.schema, temperature: opts.temperature, thinking: THINKING[opts.thinking ?? "utility"] })),
+        signal: AbortSignal.timeout(120_000),
+      });
     } catch (e) {
       last = new GeminiError(0, model, e instanceof Error ? e.message : String(e));
       console.error(`[gemini] ${last.message}`);
       throw last;
     }
-    if (!got.ok) {
-      last = new GeminiError(got.status, model, got.detail);
+    if (!res.ok) {
+      const detail = geminiErrorDetail(res.status, await res.text().catch(() => ""));
+      last = new GeminiError(res.status, model, detail);
       console.error(`[gemini] ${last.message}`);
-      if (isModelError(got.status, got.detail) && model !== models.at(-1)) continue; // retired / unknown model: try the fallback
+      if (isModelError(res.status, detail) && model !== models.at(-1)) continue; // retired / unknown model: try the fallback
       throw last;
     }
-    const j = got.json as {
+    const j = (await res.json()) as {
       candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[];
       promptFeedback?: { blockReason?: string };
       usageMetadata?: UsageMetadata;
@@ -109,29 +105,23 @@ export async function geminiImage(prompt: string, refs: { mime: string; data: Bu
   const key = geminiApiKey();
   if (!key) throw new Error(GEMINI_KEY_MISSING);
   const model = geminiImageModel();
-  let got: Awaited<ReturnType<typeof postWithThinking>>;
+  let res: Response;
   try {
-    got = await postWithThinking(
-      model,
-      "image",
-      (thinking) => imageRequestBody(prompt, refs, thinking),
-      (body) =>
-        fetch(`${API()}/models/${model}:generateContent`, {
-          method: "POST",
-          headers: { "x-goog-api-key": key.key, "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(180_000),
-        }),
-    );
+    res = await fetch(`${API()}/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": key.key, "Content-Type": "application/json" },
+      body: JSON.stringify(imageRequestBody(prompt, refs, THINKING.image)),
+      signal: AbortSignal.timeout(180_000),
+    });
   } catch (e) {
     throw new GeminiError(0, model, e instanceof Error ? e.message : String(e));
   }
-  if (!got.ok) {
-    const err = new GeminiError(got.status, model, got.detail);
+  if (!res.ok) {
+    const err = new GeminiError(res.status, model, geminiErrorDetail(res.status, await res.text().catch(() => "")));
     console.error(`[gemini-image] ${err.message}`);
     throw err;
   }
-  const j = got.json as Parameters<typeof extractImage>[0];
+  const j = (await res.json()) as Parameters<typeof extractImage>[0];
   const img = extractImage(j);
   if ("error" in img) {
     const err = new GeminiError(200, model, img.error);
