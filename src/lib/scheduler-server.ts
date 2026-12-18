@@ -2,10 +2,11 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { ManualLine } from "./manualScriptParser";
 import type { ProgressUpdate } from "./slotProgress";
-import { CTA_LINE, LEGACY_SHOW_DIRECTION, lineRange, PROP_STYLE, textFreePropPrompt, targetFor, showSchema, showDirection, dropProp, betterAttempt, episodePropName, mapPropSlugs, parsePropSpecs, showBibleProblems, showBiblePrompt, withCta, type PropSpec } from "./showBible";
+import { CTA_LINE, LEGACY_SHOW_DIRECTION, lineRange, PROP_STYLE, textFreePropPrompt, targetFor, showSchema, showDirection, dropProp, betterAttempt, mapPropSlugs, parsePropSpecs, showBibleProblems, showBiblePrompt, withCta, type PropSpec } from "./showBible";
 import manifest from "../../video/src/assets/assetManifest.json";
 import { db } from "./db";
-import { parseSeeds } from "./gemini-core";
+import { parseSeeds, usageTally } from "./gemini-core";
+import { alreadyGenerated, freshPropsFor, handoffAfterRegenerate, propNamesFor, reusableProps } from "./prop-reuse";
 import { autoFormat, bankTopics, pickPillars, pillarOfSource, topicPrompt, topicProblems, type PillarId } from "./topics";
 import { geminiImage, geminiJson, geminiText } from "./gemini-text";
 import { hookLine } from "./publish/manualCaptions";
@@ -99,6 +100,8 @@ export type Handoff = {
   props?: FreshProp[];
   /** why some of them failed, in short (the card shows it; the render still finishes) */
   propWarning?: string | null;
+  /** props an earlier script of this slot generated, kept by Regenerate so an unchanged slug is never generated twice */
+  reuseProps?: FreshProp[];
 };
 /** "2 of 3 props failed: Gemini 400 (gemini-nano-banana-2.1): …" (null when none failed). */
 export function propWarningFor(props: FreshProp[]): string | null {
@@ -393,7 +396,9 @@ export async function regenerateSlot(userId: string, id: string): Promise<void> 
   if (s.status !== "queued" && s.status !== "failed") throw new Error("Only a queued or failed slot can be regenerated.");
   const sql = db();
   await sql.begin(async (tx) => {
-    await tx`UPDATE episode_queue SET status = 'queued', episode_id = NULL, render_job_id = NULL, handoff = NULL, error_message = NULL, run_url = NULL, progress_percent = NULL, progress_stage = NULL, progress_detail = NULL, progress_updated_at = NULL, updated_at = now()
+    // the generated props survive as handoff.reuseProps (prop-reuse.ts): a new script with the same slug reuses the PNG
+    const keep = handoffAfterRegenerate(s.handoff as Handoff | null);
+    await tx`UPDATE episode_queue SET status = 'queued', episode_id = NULL, render_job_id = NULL, handoff = ${keep ? sql.json(keep as never) : null}, error_message = NULL, run_url = NULL, progress_percent = NULL, progress_stage = NULL, progress_detail = NULL, progress_updated_at = NULL, updated_at = now()
              WHERE id = ${id} AND status IN ('queued', 'failed')`;
     if (s.episode_id) await tx`DELETE FROM content_projects WHERE id = ${s.episode_id} AND user_id = ${userId}`;
   });
@@ -425,7 +430,9 @@ export async function suggestTopics(s: Pick<ScheduleRow, "user_id" | "topic_hint
   const recent = [...titles.map((r) => r.t), ...seeds.map((r) => r.t)];
   const pillars = pickPillars(formats, seeds.map((r) => pillarOfSource(r.src)));
   const slots = formats.map((f, i) => ({ format: f, pillar: pillars[i], formatLabel: FORMATS[f === "affiliate" ? "comedy_debate" : f].label }));
-  const { text, model } = await geminiText(topicPrompt({ slots, recent, hint: s.topic_hint }), { schema: SEED_SCHEMA, temperature: 0.95 });
+  // a structured utility call: thinking off (gemini-core.ts THINKING.utility)
+  const { text, model, usage } = await geminiText(topicPrompt({ slots, recent, hint: s.topic_hint }), { schema: SEED_SCHEMA, temperature: 0.95, thinking: "utility" });
+  console.log(`[scheduler] topic suggester (${model}): ${usage.input} input / ${usage.output} output / ${usage.thoughts} thoughts tokens`);
   const suggested = parseSeeds(text, formats.length);
   if (!suggested.length) throw new Error(`Gemini (${model}) returned no usable topic: "${text.replace(/\s+/g, " ").slice(0, 160)}"`);
   const out: { topic: string; source: string; pillar: PillarId }[] = [];
@@ -602,6 +609,14 @@ export async function scriptSlot(
     await sql`UPDATE episode_queue SET topic_seed = ${seed}, topic_source = ${picked.source}, updated_at = now() WHERE id = ${id}`;
   }
   const episodeId = randomUUID();
+  // every Gemini text call of this slot, for the run log's one-line cost summary
+  const usage = usageTally();
+  // props an earlier run of this slot already generated (Regenerate keeps them): reused when the slug comes back, only
+  // when their PNG is still in the bucket
+  const earlier = [...((s.handoff?.props ?? []) as FreshProp[]), ...((s.handoff?.reuseProps ?? []) as FreshProp[])].filter((p) => p.status === "done");
+  const reuse = earlier.length
+    ? reusableProps(earlier, await import("./attached-assets").then((m) => m.listAttachedAssets()).then((a) => a.props).catch(() => []))
+    : new Map<string, string>();
   // the Showrunner Playbook (active rules, winning hooks, recent review complaints, the target line count)
   const { getPlaybook } = await import("./insights/server");
   const { playbookBlock } = await import("./insights/playbook");
@@ -657,10 +672,12 @@ export async function scriptSlot(
         concepts: { target: targetConcepts, recent: recentConcepts },
       }),
       showSchema(paced),
-      { temperature },
+      // the Show Bible script (and its single QA rewrite) thinks inside a bounded budget (gemini-core.ts THINKING.script)
+      { temperature, thinking: "script", onUsage: usage.add },
     );
-    const props = parsePropSpecs(draft.propSpecs);
-    const names = Object.fromEntries(props.map((p) => [p.slug, episodePropName(p.slug, episodeId)]));
+    const props = parsePropSpecs(draft.propSpecs); // at most 2 (MAX_EPISODE_PROPS)
+    // an unchanged slug from an earlier run of this slot keeps its generated prop (no second image call)
+    const names = propNamesFor(props, episodeId, reuse);
     const clean = sanitizeScript({ ...draft, lines: mapPropSlugs(draft.lines ?? [], names) }, { fresh: Object.values(names) }, seed.slice(0, 80), 1);
     const vb = archetype ? normalizeBrief(draft.viral, { archetype, format, topic: seed }) : null;
     let lines = withCta(clean.lines, format);
@@ -700,7 +717,7 @@ export async function scriptSlot(
       draft: best,
       rules,
       showRules: paced ? [...SHOW_AUDIT_RULES, OPEN_LOOP_AUDIT_RULE] : SHOW_AUDIT_RULES,
-      audit: (lines, r) => geminiJson<{ pass: boolean; violations: string[] }>(auditPrompt(lines, r), AUDIT_SCHEMA, { temperature: 0.1 }),
+      audit: (lines, r) => geminiJson<{ pass: boolean; violations: string[] }>(auditPrompt(lines, r), AUDIT_SCHEMA, { temperature: 0.1, thinking: "utility", onUsage: usage.add }),
       // retention (line window, cold hook, ≤ 2 lecture beats in a row, ≤ 4-word callouts, silent thoughts, a sharp
       // payoff + share CTA); the Affiliate Debate also: no pitch in lines 1-2, a real problem setup, a basket CTA; the
       // viral brief and the hard Viral Readiness checks (stop-power hook, held open loop, send-target CTA, no slow outro)
@@ -731,8 +748,12 @@ export async function scriptSlot(
   const title = script.title;
   // the 4-platform viral caption pack: Gemini writes it, every field is checked against its platform rule, and a
   // field that breaks one (or the whole pack, when Gemini fails) comes from the rule-based pack
-  const pack = await writeCaptionPack({ title, hook: hookLine(script.lines), topic: seed, brief: best.brief, concept: topicConcepts(seed, best.brief)[0]?.term ?? null }, script.lines);
+  const pack = await writeCaptionPack({ title, hook: hookLine(script.lines), topic: seed, brief: best.brief, concept: topicConcepts(seed, best.brief)[0]?.term ?? null }, script.lines, usage.add);
   qa.push(pack.log);
+  // the episode's fresh props: reused ones are already done, the rest go to the image model next (worker prop steps)
+  const freshProps = freshPropsFor(best.props, best.names, reuse);
+  const reusedCount = freshProps.filter((x) => x.status === "done").length;
+  qa.push(usage.line({ generated: freshProps.length - reusedCount, reused: reusedCount }));
   for (const l of qa) console.log(`[scheduler] slot ${id} ${l}`);
   const viral: ViralMeta | null = best.brief
     ? { ...best.brief, pinnedComment: pack.captions.tiktok.pinned_comment ?? null, readiness: readiness ? { score: readiness.score, weak: weakCriteria(readiness) } : null }
@@ -765,8 +786,7 @@ export async function scriptSlot(
     const { saveEpisodeAffiliate } = await import("./affiliate/server");
     await saveEpisodeAffiliate(p.id, product.id, pinnedComment(product, product.problem_angle), handoffNote(product));
   }
-  // the episode's fresh props, generated by the worker next (prop-plan / prop-generate / prop-finish)
-  const freshProps = best.props.map((x) => ({ slug: x.slug, name: best!.names[x.slug], prompt: x.prompt, status: "pending" }));
+  // the episode's fresh props (above), generated by the worker next (prop-plan / prop-generate / prop-finish)
   await sql`UPDATE episode_queue SET episode_id = ${p.id}, handoff = ${sql.json({ props: freshProps } as never)}, updated_at = now() WHERE id = ${id}`;
   await move(id, "scripting", "voicing");
   return { episodeId: p.id, title, reused: false, lines: script.lines.length, qa };
@@ -937,7 +957,17 @@ const stillUsable = (props: FreshProp[], name: string) => props.filter((p) => p.
 
 /** The props still to make: name (the stored prop name, also on the beats) and the full image prompt. */
 export async function propPlan(id: string) {
-  const { props } = await propContext(id);
+  let { props } = await propContext(id);
+  // a retried slot: a pending prop whose PNG already arrived is done, never sent to the image model again
+  if (props.some((p) => p.status === "pending")) {
+    const { listAttachedAssets } = await import("./attached-assets");
+    const have = alreadyGenerated(props, (await listAttachedAssets().catch(() => ({ props: [] as string[] }))).props);
+    for (const name of have) {
+      await setProp(id, name, { status: "done" });
+      console.log(`[scheduler] slot ${id} prop ${name}: already generated on an earlier run, reused (no image call)`);
+    }
+    if (have.length) props = props.map((p) => (have.includes(p.name) ? { ...p, status: "done" } : p));
+  }
   return { props: props.filter((p) => p.status === "pending").map((p) => ({ name: p.name, slug: p.slug, prompt: p.prompt })) };
 }
 
@@ -976,7 +1006,7 @@ export async function propGenerate(id: string, name: string, origin: string): Pr
     // straight back to the worker (base64), no storage step: the first live run lost every prop when the private
     // bucket refused Gemini's JPEG ("mime type image/jpeg is not supported"); the worker's cut-out makes the PNG
     if (img.data.byteLength > 3_000_000) throw new Error(`the generated image is ${(img.data.byteLength / 1e6).toFixed(1)} MB, too big to hand over`);
-    console.log(`[scheduler] slot ${id} prop ${name}: ${img.model} returned ${img.mime}, ${(img.data.byteLength / 1024).toFixed(0)} KB, ${refs.length} style reference(s)`);
+    console.log(`[scheduler] slot ${id} prop ${name}: ${img.model} returned ${img.mime}, ${(img.data.byteLength / 1024).toFixed(0)} KB, ${refs.length} style reference(s); ${img.usage.input} input / ${img.usage.output} output / ${img.usage.thoughts} thoughts tokens`);
     return { ok: true, data: img.data.toString("base64"), mime: img.mime, model: img.model };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);

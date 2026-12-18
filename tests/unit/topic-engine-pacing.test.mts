@@ -437,6 +437,6 @@ test("zero Anthropic: the topic engine, the scheduler, the rework helper and its
     assert.doesNotMatch(read(entry), /@anthropic-ai|api\.anthropic\.com|ANTHROPIC_API_KEY|claude-(opus|sonnet|haiku|fable)/i, entry);
   }
   // topics are written by Gemini (gemini-text), the only model call in the engine
-  assert.match(read("src/lib/scheduler-server.ts"), /await geminiText\(topicPrompt\(\{ slots, recent, hint: s\.topic_hint \}\), \{ schema: SEED_SCHEMA, temperature: 0\.95 \}\)/);
+  assert.match(read("src/lib/scheduler-server.ts"), /await geminiText\(topicPrompt\(\{ slots, recent, hint: s\.topic_hint \}\), \{ schema: SEED_SCHEMA, temperature: 0\.95, thinking: "utility" \}\)/);
   assert.doesNotMatch(read("scripts/rework-schedule.mts"), /gemini|fetch\(/i, "the rework uses the curated bank: no model call at all");
 });

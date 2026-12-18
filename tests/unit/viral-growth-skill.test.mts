@@ -306,7 +306,7 @@ test("Gemini's pack is used field by field; a field that breaks its platform rul
   // call fails; both share src/lib/publish/gemini-captions.ts
   const src = read("src/lib/publish/gemini-captions.ts");
   assert.match(read("src/lib/scheduler-server.ts"), /import \{ writeCaptionPack \} from "\.\/publish\/gemini-captions";/);
-  assert.match(src, /geminiJson<Record<string, unknown>>\(captionPackPrompt\(\{ \.\.\.input, lines \}\), CAPTION_PACK_SCHEMA, \{ temperature: 0\.7 \}\)/);
+  assert.match(src, /geminiJson<Record<string, unknown>>\(captionPackPrompt\(\{ \.\.\.input, lines \}\), CAPTION_PACK_SCHEMA, \{ temperature: 0\.7, thinking: "utility", onUsage \}\)/);
   assert.match(src, /return \{ captions: viralPack\(input\), log: `Captions: rule-based 4-platform pack \(Gemini failed/);
 });
 

@@ -111,7 +111,8 @@ export const SHOW_SCHEMA = {
     title: S("Judul episode, bahasa Indonesia santai, maks 8 kata"),
     propSpecs: {
       type: "ARRAY",
-      description: "2-3 prop khusus episode ini",
+      description: "1-2 prop khusus episode ini (maksimal 2)",
+      maxItems: 2,
       items: {
         type: "OBJECT",
         properties: {
@@ -224,7 +225,7 @@ SUARA
 ARAHAN VISUAL (jangan ada yang kosong)
 - Setiap baris: pose, shot (solo-uco / solo-ocu untuk pembicara, closeup-punch untuk punchline, two-shot kalau keduanya bereaksi; maksimal 3 baris berurutan dengan shot sama), sfx (boleh kosong: efek suara dipasang otomatis, hanya stamp saat stat card takeover muncul dan pop saat prop baru muncul).
 - callout 2-4 kata HURUF BESAR (MAKSIMAL 4 kata, lebih dari itu = gagal) di setiap beat penekanan (hook, angka, punchline, CTA), minimal 5 baris.
-- propSpecs: 2-3 objek KHUSUS episode ini (mis. untuk skincare: botol serum mahal, struk belanja). Setiap prompt: satu objek tunggal, bahasa Inggris, gambar ikonik TANPA tulisan sama sekali: tanpa huruf, angka, logo, label, struk/kuitansi bertulisan, atau grafik berlabel (struk = kertas panjang dengan garis-garis kosong; grafik = batang tanpa angka). Angka dan teks hanya boleh di statCard dan callout. Pasang slug-nya di field prop pada baris yang membahas objek itu, termasuk baris inspecting (Ocu memeriksa objeknya). Baris thought hanya memakai prop kalau objek itu memang yang sedang dipikirkan tokoh di baris itu (mis. saldo ATM Uco, bukan kopi Ocu dari baris sebelumnya); kalau tidak, prop "none" dan gelembungnya menampilkan 2-4 kata.
+- propSpecs: 1-2 objek KHUSUS episode ini, MAKSIMAL 2 (mis. untuk skincare: botol serum mahal, struk belanja). Setiap prompt: satu objek tunggal, bahasa Inggris, gambar ikonik TANPA tulisan sama sekali: tanpa huruf, angka, logo, label, struk/kuitansi bertulisan, atau grafik berlabel (struk = kertas panjang dengan garis-garis kosong; grafik = batang tanpa angka). Angka dan teks hanya boleh di statCard dan callout. Pasang slug-nya di field prop pada baris yang membahas objek itu, termasuk baris inspecting (Ocu memeriksa objeknya). Baris thought hanya memakai prop kalau objek itu memang yang sedang dipikirkan tokoh di baris itu (mis. saldo ATM Uco, bukan kopi Ocu dari baris sebelumnya); kalau tidak, prop "none" dan gelembungnya menampilkan 2-4 kata.
 - Minimal 75% baris punya sesuatu di layar selain karakter: prop, callout, explainerCard atau statCard. Jangan ada dua baris berturut-turut yang kosong.
 ${p.viral && p.format !== "affiliate" ? `${viralPromptBlock(p.viral)}\n` : ""}${
     p.strict?.length
@@ -394,8 +395,11 @@ const kebab = (s: string) =>
     .slice(0, 30)
     .replace(/-+$/, "");
 
-/** Gemini's propSpecs → 2-3 clean specs (kebab slugs, unique, a prompt each). Anything malformed is dropped. */
-export function parsePropSpecs(raw: unknown, max = 3): PropSpec[] {
+/** Custom props per episode: each one is a gemini-nano-banana-2.1 image call, so at most 2 (PR cost hardening). */
+export const MAX_EPISODE_PROPS = 2;
+
+/** Gemini's propSpecs → at most MAX_EPISODE_PROPS clean specs (kebab slugs, unique, a prompt each). Anything malformed is dropped. */
+export function parsePropSpecs(raw: unknown, max = MAX_EPISODE_PROPS): PropSpec[] {
   const out: PropSpec[] = [];
   for (const r of Array.isArray(raw) ? raw : []) {
     const o = r as { slug?: unknown; prompt?: unknown };

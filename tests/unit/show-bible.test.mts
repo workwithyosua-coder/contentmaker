@@ -157,7 +157,7 @@ test("a short script is retried once with the problems spelled out; the better a
   assert.match(src, /\$\{showDirection\(r\.visual_style\)\}, true, now\(\)\)/, "every scheduled script carries the FOLLOW @UCO.OCU outro (and BGM, pacing)");
 });
 
-test("fresh props: 2-3 clean specs, stored per episode, mapped onto the beats; a failed one becomes none", () => {
+test("fresh props: at most 2 clean specs, stored per episode, mapped onto the beats; a failed one becomes none", () => {
   const specs = parsePropSpecs([
     { slug: "Serum Mahal!", prompt: "a tiny luxury serum bottle with a gold dropper" },
     { slug: "struk-belanja", prompt: "a long shopping receipt" },
@@ -165,9 +165,9 @@ test("fresh props: 2-3 clean specs, stored per episode, mapped onto the beats; a
     { slug: "x", prompt: "too short a slug" },
     { slug: "kaca-pembesar", prompt: "" },
     { slug: "cermin-retak", prompt: "a cracked hand mirror" },
-    { slug: "fourth-one", prompt: "never kept, max 3" },
+    { slug: "fourth-one", prompt: "never kept, max 2" },
   ]);
-  assert.deepEqual(specs.map((s) => s.slug), ["serum-mahal", "struk-belanja", "cermin-retak"]);
+  assert.deepEqual(specs.map((s) => s.slug), ["serum-mahal", "struk-belanja"]);
   assert.deepEqual(parsePropSpecs(null), []);
   const name = episodePropName("serum-mahal", EP);
   assert.equal(name, "serum-mahal-1a2b3c");
