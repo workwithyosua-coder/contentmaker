@@ -185,9 +185,9 @@ test("stat card sublines are never cut mid-word: clamped between words, then wra
 // ------------------------------------------------------------------ 4. pronunciation, card labels, runtime
 test("Uco is pronounced: plain Uco for Edge (U-co made it say Uko), Ucho for Gemini, every occurrence incl. 'kayak Uco'", () => {
   const cta = "Biar nggak bebal kayak Uco, langsung follow @uco.ocu sekarang!";
-  assert.equal(ttsText(cta, "edge"), "Biar nggak bebal kayak Uco, langsung follow Uco Ocu sekarang!");
-  assert.equal(geminiSpeech({ speaker: "ocu", emotion: "cta", text: cta }).text, "Biar nggak bebal kayak Ucho, langsung follow Ucho Ochu sekarang!");
-  assert.equal(ttsText(cta), "Biar nggak bebal kayak U-co, langsung follow U-co Ocu sekarang!", "ElevenLabs keeps its split");
+  assert.equal(ttsText(cta, "edge"), "Biar nggak bebal kayak Uco, langsung follow Uco dan Ocu sekarang!");
+  assert.equal(geminiSpeech({ speaker: "ocu", emotion: "cta", text: cta }).text, "Biar nggak bebal kayak Ucho, langsung follow Ucho dan Ochu sekarang!");
+  assert.equal(ttsText(cta), "Biar nggak bebal kayak U-co, langsung follow U-co dan Ocu sekarang!", "ElevenLabs keeps its split");
   const [job] = edgeJobs([{ index: 16, speaker: "ocu", emotion: "cta", text: cta }], () => false);
   assert.doesNotMatch(job.text, /U-co|@|\./);
 });
@@ -212,12 +212,12 @@ test("cards say PSIKOLOGI / GRAFIK only for a named concept / a drawn graph; oth
   assert.match(showBiblePrompt({ format: "koran_kinetik", label: "Koran Kinetik", brief: "b", seed: "s", bankProps: "" }), /"brain-badge" HANYA kalau baris itu menyebut konsep ber-NAMA/);
 });
 
-test("scheduled episodes are Shorts-length: Comedy Debate 10-12 lines (38-46 s), Koran Kinetik 12-14 (48-60 s), the outro included", () => {
-  assert.deepEqual([FORMAT_SPEC.comedy_debate.lines, FORMAT_SPEC.comedy_debate.seconds], [[10, 12], "38-46"]);
-  assert.deepEqual([FORMAT_SPEC.koran_kinetik.lines, FORMAT_SPEC.koran_kinetik.seconds], [[12, 14], "48-60"]);
+test("scheduled episodes are Shorts-length: Comedy Debate 12-14 lines (48-56 s), Koran Kinetik 13-15 (55-65 s), the outro included", () => {
+  assert.deepEqual([FORMAT_SPEC.comedy_debate.lines, FORMAT_SPEC.comedy_debate.seconds], [[12, 14], "48-56"]);
+  assert.deepEqual([FORMAT_SPEC.koran_kinetik.lines, FORMAT_SPEC.koran_kinetik.seconds], [[13, 15], "55-65"]);
   for (const f of [FORMAT_SPEC.affiliate, FORMAT_SPEC.diagram_taktis]) assert.deepEqual([f.lines, f.seconds], [[13, 15], "55-68"]);
   const p = showBiblePrompt({ format: "koran_kinetik", label: "Koran Kinetik", brief: "b", seed: "s", bankProps: "" });
-  assert.match(p, /Tulis SATU episode format Koran Kinetik \(48-60 detik\)/);
-  assert.match(p, /Kurang dari 12 atau lebih dari 14 baris = gagal/);
+  assert.match(p, /Tulis SATU episode format Koran Kinetik \(55-65 detik\)/);
+  assert.match(p, /Kurang dari 13 atau lebih dari 15 baris = gagal/);
   assert.match(p, /PENJELASAN maksimal 42 karakter/);
 });

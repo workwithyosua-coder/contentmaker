@@ -3,7 +3,7 @@ import { db } from "../db";
 import { syncAccount } from "../sync";
 import { ADAPTERS, type PlatformSettings, type PublicationRow } from "./adapters";
 import { describeFetchError } from "./youtubeUpload";
-import { API_PLATFORMS, TIKTOK_HANDOFF_NOTE, defaultText, isApiPlatform, type PlatformCaptions, type PublishPlatform } from "./captions";
+import { API_PLATFORMS, TIKTOK_HANDOFF_NOTE, defaultText, isApiPlatform, shortsTitle, type PlatformCaptions, type PublishPlatform } from "./captions";
 
 // Publishing queue. queuePublish() creates one episode_publications row per platform for the episode's latest video;
 // tick() claims due rows with a lock (FOR UPDATE SKIP LOCKED) and advances each one step. "Post now" runs a tick right
@@ -63,7 +63,8 @@ export async function queuePublish(p: { userId: string; projectId: string; at?: 
     if (!acct || s.enabled === false) continue;
     const d = defaultText(platform, project.platform_captions);
     const caption = {
-      title: s.title?.trim() || d.title,
+      // a hand-edited YouTube title goes through the same #shorts sanitizer as the generated one
+      title: platform === "youtube" ? shortsTitle(s.title?.trim() || d.title) : s.title?.trim() || d.title,
       text: s.text?.trim() || d.text,
       ...(platform === "youtube" ? { tags: project.platform_captions.youtube.tags } : {}),
     };

@@ -30,7 +30,7 @@ const rows = await sql<{ id: string; scheduled_for: Date; format: EpisodeFormat;
   ORDER BY q.scheduled_for`;
 const users = [...new Set(rows.map((r) => r.user_id))];
 const recent = users.length
-  ? (await sql<{ t: string }[]>`SELECT title AS t FROM content_projects WHERE user_id = ANY(${users}::uuid[]) AND title IS NOT NULL ORDER BY created_at DESC LIMIT 10`).map((r) => r.t)
+  ? (await sql<{ t: string }[]>`SELECT title AS t FROM content_projects WHERE user_id = ANY(${users}::uuid[]) AND title IS NOT NULL ORDER BY created_at DESC LIMIT 50`).map((r) => r.t)
   : [];
 const slots: ReworkSlot[] = rows.map((r) => ({
   id: r.id,

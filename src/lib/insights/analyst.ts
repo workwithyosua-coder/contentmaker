@@ -1,7 +1,7 @@
 // The Pattern Analyst's prompt (pure, so it's unit-tested): the top and bottom quartiles with their engagement score,
 // Share % (shares per view), watch time, saves, length, the viral brief (hook archetype, emotion, send target) and
 // the opening line, plus the Show Bible guardrail its rules must respect. The database side is in insights/server.ts.
-import { cleanRule, SHOW_BIBLE_GUARDRAIL } from "./playbook";
+import { cleanRule, MIN_PATTERN_EPISODES, SHOW_BIBLE_GUARDRAIL } from "./playbook";
 import { formatSharePct, SHARE_STRONG_PCT, SHARE_VIRAL_PCT, shareTier } from "./score";
 
 export type Scored = {
@@ -20,7 +20,7 @@ export type Scored = {
   send_target?: string | null;
 };
 
-export function analystPrompt(top: Scored[], bottom: Scored[], existing: string[]): string {
+export function analystPrompt(top: Scored[], bottom: Scored[], existing: string[], o: { owner?: string[]; settled?: number } = {}): string {
   const share = (s: Scored) => {
     const pct = s.share_pct == null ? null : Number(s.share_pct);
     const tier = shareTier(pct);
@@ -40,6 +40,8 @@ Share % is shares (DM sends) per 100 views: ${SHARE_STRONG_PCT}% is strong, ${SH
 Write up to 4 atomic, actionable rules (max 25 words each, imperative, English, no em dashes) that explain the difference and would make future episodes perform like the top ones. Only patterns the data supports. Category: topic, script, pacing, voice or visual.
 
 ${SHOW_BIBLE_GUARDRAIL}
-Existing rules (do not repeat): ${existing.map((r) => `"${r}"`).join("; ") || "none"}.
-Answer JSON {"rules": [{"category": "...", "rule": "..."}]}.`;
+MINIMUM SAMPLE: ${o.settled ?? top.length + bottom.length} settled episodes are listed. A rule needs a pattern shared by at least ${MIN_PATTERN_EPISODES} of them; never write a rule from one outlier video. For each rule give "support": how many of the listed episodes show it.
+Never narrow or drop a whole editorial pillar because of one topic, and never ask for a pose or animation a 2D puppet can't do (lying in bed, sleeping, walking, eating).
+${o.owner?.length ? `OWNER RULES (the owner wrote these; never contradict, replace or weaken one): ${o.owner.map((r) => `"${cleanRule(r)}"`).join("; ")}.\n` : ""}Existing rules (do not repeat): ${existing.map((r) => `"${r}"`).join("; ") || "none"}.
+Answer JSON {"rules": [{"category": "...", "rule": "...", "support": 5}]}.`;
 }

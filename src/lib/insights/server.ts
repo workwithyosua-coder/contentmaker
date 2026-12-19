@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "../db";
 import { geminiJson } from "../gemini-text";
 import { applyNudges, adjustmentText, asIssueTags, asRating, clampTunables, DEFAULT_TUNABLES, TUNABLE_KEYS, type Tunables } from "./tunables";
-import { asCategory, canActivate, cleanRule, showBibleViolation, LESSON_CAP, LESSON_CATEGORIES, planLesson, type Lesson, type LessonCategory, type LessonSource, type PlaybookInput } from "./playbook";
+import { asCategory, canActivate, cleanRule, metricsRuleProblem, MIN_PATTERN_EPISODES, LESSON_CAP, LESSON_CATEGORIES, planLesson, type Lesson, type LessonCategory, type LessonSource, type PlaybookInput } from "./playbook";
 import { cleanViewPct, engagementScore, MIN_SAMPLE_VIEWS, quartiles, RETENTION_SETTLE_HOURS, snapshotWindow } from "./score";
 import { analystPrompt, type Scored } from "./analyst";
 
@@ -99,13 +99,14 @@ export async function listLessons(): Promise<Lesson[]> {
 }
 
 /** A learned rule into the playbook (reinforcing a duplicate, pausing the weakest at the cap), atomically. */
-export async function learnLesson(category: LessonCategory, ruleText: string, source: LessonSource): Promise<{ rule: string; reinforced: boolean; paused: string | null }> {
+export async function learnLesson(category: LessonCategory, ruleText: string, source: LessonSource): Promise<{ rule: string; reinforced: boolean; paused: string | null; skipped?: string }> {
   const rule = cleanRule(ruleText);
   if (rule.length < 3) throw new Error("The rule is empty.");
   return db().begin(async (tx) => {
     await tx`SELECT id FROM studio_tunables WHERE id = 1 FOR UPDATE`; // serializes playbook writes
     const existing = await tx<Lesson[]>`SELECT id, category, rule_text, source, status, evidence_count, updated_at FROM studio_lessons`;
-    const plan = planLesson(existing, rule);
+    const plan = planLesson(existing, rule, source);
+    if (plan.kind === "skip") return { rule, reinforced: false, paused: null, skipped: plan.reason };
     if (plan.kind === "reinforce") {
       const [l] = await tx<{ rule_text: string }[]>`
         UPDATE studio_lessons SET evidence_count = evidence_count + 1, updated_at = now() WHERE id = ${plan.id} RETURNING rule_text`;
@@ -384,7 +385,16 @@ const INSIGHT_SCHEMA = {
   properties: {
     rules: {
       type: "array",
-      items: { type: "object", properties: { category: { type: "string", enum: [...LESSON_CATEGORIES] }, rule: { type: "string" } }, required: ["category", "rule"] },
+      items: {
+        type: "object",
+        properties: {
+          category: { type: "string", enum: [...LESSON_CATEGORIES] },
+          rule: { type: "string" },
+          // how many of the listed episodes show the pattern: a rule needs MIN_PATTERN_EPISODES (5) or it's dropped
+          support: { type: "integer" },
+        },
+        required: ["category", "rule", "support"],
+      },
     },
   },
   required: ["rules"],
@@ -417,21 +427,28 @@ export async function analyzePatterns(now = new Date()): Promise<string | null> 
                  max(CASE WHEN em.views > 0 AND (em.platform <> 'youtube' OR em.avg_view_pct IS NOT NULL) THEN em.shares::numeric * 100 / em.views END) AS share_pct
           FROM episode_metrics em WHERE ${eligible} GROUP BY em.episode_id) m
     JOIN content_projects p ON p.id = m.episode_id`;
-  if (scored.length < ANALYSIS_MIN_NEW) return null;
+  // a pattern needs at least 5 settled episodes behind it: with fewer scored, no Metrics rule at all (and the
+  // analysis waits, keeping its "since" mark, until enough have settled)
+  if (scored.length < Math.max(ANALYSIS_MIN_NEW, MIN_PATTERN_EPISODES)) return null;
   const { top, bottom } = quartiles(scored);
-  const existing = (await listLessons()).map((l) => l.rule_text);
-  const out = await geminiJson<{ rules?: { category: string; rule: string }[] }>(analystPrompt(top, bottom, existing), INSIGHT_SCHEMA, { temperature: 0.3, thinking: "utility" });
+  const lessons = await listLessons();
+  const existing = lessons.map((l) => l.rule_text);
+  const owner = lessons.filter((l) => l.source === "owner_feedback" && l.status === "active").map((l) => l.rule_text);
+  const out = await geminiJson<{ rules?: { category: string; rule: string; support?: number }[] }>(analystPrompt(top, bottom, existing, { owner, settled: scored.length }), INSIGHT_SCHEMA, { temperature: 0.3, thinking: "utility" });
   const learned: string[] = [];
   for (const r of (out.rules ?? []).slice(0, 4)) {
     if (!cleanRule(r.rule)) continue;
-    // a rule that contradicts a Show Bible hard rule never enters the playbook, whatever the analyst wrote
-    const bad = showBibleViolation(r.rule);
+    // never from one outlier (>= 5 supporting settled episodes, never more than were analysed), never against a Show
+    // Bible hard rule or an Owner rule, whatever the analyst wrote
+    const support = Math.min(Number(r.support ?? 0), scored.length);
+    const bad = metricsRuleProblem(r.rule, support, owner);
     if (bad) {
       console.log(`[insights] analyst rule dropped (${bad}): ${cleanRule(r.rule)}`);
       continue;
     }
     const l = await learnLesson(asCategory(r.category), r.rule, "metrics_insight");
-    learned.push(l.rule);
+    if (l.skipped) console.log(`[insights] analyst rule not added (${l.skipped}): ${l.rule}`);
+    else learned.push(l.rule);
   }
   await sql`
     INSERT INTO app_settings (key, value, updated_at) VALUES (${ANALYSIS_KEY}, ${now.toISOString()}, now())

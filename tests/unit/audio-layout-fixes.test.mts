@@ -136,7 +136,7 @@ test("public/sfx/bgm.mp3 and bgm-urgent.mp3 are in the asset manifest and a sche
   assert.ok(fs.existsSync(path.join(ROOT, "public", urgent!)), "the path exists on disk");
   assert.ok(KK.bgm && fs.existsSync(path.join(ROOT, "public", bgmFile(false)!)));
   // the worker copies public/sfx next to the bundle and checks out the whole repo (no sparse checkout in produce)
-  assert.match(read("video/render.mts"), /for \(const dir of \["cast", "sfx", "props"\]\)/);
+  assert.match(read("video/render.mts"), /for \(const dir of \["cast", "sfx", "props", "scenes"\]\)/);
   const wf = read(".github/workflows/autonomous-scheduler.yml");
   assert.equal((wf.match(/sparse-checkout:/g) ?? []).length, 1, "only the plan job is sparse");
   assert.ok(wf.indexOf("sparse-checkout:") < wf.indexOf("\n  produce:"));
@@ -161,15 +161,15 @@ test("an uploaded music bed that can't be fetched falls back to the repo's file,
 });
 
 // ------------------------------------------------------------------ 3. the outro handle
-test("the handle is never spoken or shown with a dot: Gemini says Ucho Ochu, the subtitle shows @uco.ocu", () => {
+test("the handle is never spoken or shown with a dot: Gemini says Ucho dan Ochu, the subtitle shows @uco.ocu", () => {
   for (const s of ["Follow akun uco titik ocu biar lo nggak males kerja!", "Follow @uco.ocu biar lo nggak males kerja!", "Follow uco dot ocu biar lo nggak males kerja!", "Follow Uco . Ocu biar lo nggak males kerja!"]) {
     assert.equal(cleanHandle(s), "Follow @uco.ocu biar lo nggak males kerja!", s);
     const g = geminiSpeech({ speaker: "ocu", emotion: "cta", text: s });
-    assert.equal(g.text, "Follow Ucho Ochu biar lo nggak males kerja!", s);
+    assert.equal(g.text, "Follow Ucho dan Ochu biar lo nggak males kerja!", s);
     assert.doesNotMatch(g.text, /titik|dot|\.\s*o|Uko/i);
     assert.ok(g.style.includes(HANDLE_DICTION));
   }
-  assert.equal(ttsText("Follow uco titik ocu!"), "Follow U-co Ocu!", "Edge's Indonesian voice keeps U-co / Ocu");
+  assert.equal(ttsText("Follow uco titik ocu!"), "Follow U-co dan Ocu!", "Edge's Indonesian voice keeps U-co / Ocu");
   assert.equal(cleanHandle("Follow uco dot ocu so you don't skip work!"), "Follow @uco.ocu so you don't skip work!");
   // a new draft is cleaned before it's saved; the prompt asks for the written handle
   const [cta] = withCta([{ ...CTA_LINE, text: "Follow akun uco titik ocu ya!", subtitle: "Follow uco dot ocu!" }]);

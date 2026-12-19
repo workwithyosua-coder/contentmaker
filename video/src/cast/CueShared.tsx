@@ -136,8 +136,20 @@ export function castLayout({ cardBottom, cta, frame, reduced }: { cardBottom: nu
   return { s, top, uco, ocu, tip: { x: ocu + (OCU_FINGERTIP.x - 90) * s, y: top + OCU_FINGERTIP.y * s } };
 }
 
-/** One figure on the canvas: `cx` is its centre line, `top` its top edge, `s` the scale of the 180×340 drawing. */
-export function CastFigure({ cx, top, s, transform, dim = 0, children }: { cx: number; top: number; s: number; transform?: string; dim?: number; children: React.ReactNode }) {
+/** The main cast's soft bottom edge: the cut-off torso fades out over this many px instead of ending in a hard line. */
+export const CAST_FADE_PX = 42;
+
+/** The alpha mask for a figure whose bottom edge fades out over `px` (nothing above it changes: head, eyes, mouths). */
+export function bottomFadeMask(px: number): string | undefined {
+  return px > 0 ? `linear-gradient(to bottom, #000 0, #000 calc(100% - ${px}px), transparent 100%)` : undefined;
+}
+
+/**
+ * One figure on the canvas: `cx` is its centre line, `top` its top edge, `s` the scale of the 180×340 drawing.
+ * `fadeBottom` fades its bottom edge (px), so the cut-off torso blends into an illustrated backdrop.
+ */
+export function CastFigure({ cx, top, s, transform, dim = 0, fadeBottom = 0, children }: { cx: number; top: number; s: number; transform?: string; dim?: number; fadeBottom?: number; children: React.ReactNode }) {
+  const mask = bottomFadeMask(fadeBottom);
   return (
     <div
       style={{
@@ -150,6 +162,8 @@ export function CastFigure({ cx, top, s, transform, dim = 0, children }: { cx: n
         filter: dim ? `brightness(${1 - dim}) saturate(${1 - dim / 2})` : undefined,
         transform,
         transformOrigin: "50% 30%",
+        maskImage: mask,
+        WebkitMaskImage: mask,
       }}
     >
       {children}

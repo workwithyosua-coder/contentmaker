@@ -43,7 +43,7 @@ export const PAIR_H = 1440;
 // (≥ 401 px + margin) with his fingertip at x ≈ 880, clear of the right-hand icon rail.
 export const CTA_H = 1100;
 export const CTA_FACE = { uco: 250, ocu: 671 } as const;
-/** mouths stay above TikTok's caption area (y 1260+), and so far above the subtitles (y 1540..1630) */
+/** mouths stay above TikTok's caption area (y 1260+), and so far above the subtitles (y 1480..1620) */
 export const MOUTH_MAX_Y = 1100;
 /** …and nothing of a face may come below this on any beat (the subtitle pill starts 60 px lower) */
 export const FACE_MAX_Y = 1480;
@@ -84,7 +84,7 @@ export function cameoFigure(who: "uco" | "ocu", emotion: string) {
   return { box, H, s, w, left: box.w / 2 - f.faceX * w, top: 22 - f.hair * H, frac: f };
 }
 
-/** The cameo can't reach the subtitles: its box ends at y 1500, above the 1540 band. */
+/** The cameo can't reach the subtitles: its box ends at y 1476, above the 1480 band. */
 export const CAMEO_CLEAR = CAMEO.bottom < SUBTITLE_BAND.top;
 
 /**

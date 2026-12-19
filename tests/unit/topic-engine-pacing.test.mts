@@ -23,13 +23,14 @@ import {
   pillarById,
   pillarOfSource,
   sameSubject,
+  RECENT_LOOKBACK,
   topicProblems,
   topicPrompt,
   type PillarId,
 } from "../../src/lib/topics.ts";
 import { FORMAT_SPEC, SHARE_CTA_EXAMPLE, lineRange, showBiblePrompt, targetFor } from "../../src/lib/showBible.ts";
 import { SHOW_BIBLE_GUARDRAIL, showBibleViolation } from "../../src/lib/insights/playbook.ts";
-import { CALLOUT_MAX_WORDS, SHOW_AUDIT_RULES, qaProblems, retentionProblems, runQaGate, type QaLine } from "../../src/lib/insights/qa-gate.ts";
+import { CALLOUT_MAX_WORDS, SHOW_AUDIT_RULES, qaProblems, retentionProblems, runQaGate, substanceProblems, type QaLine } from "../../src/lib/insights/qa-gate.ts";
 import { planRework, wibDate, type ReworkSlot } from "../../src/lib/schedule-rework.ts";
 import type { EpisodeFormat } from "../../src/lib/scheduler.ts";
 import { ROOT, pathTo } from "./importGraph.mts";
@@ -107,7 +108,8 @@ test("the topic prompt: one topic per slot in its pillar and format, high stakes
   assert.doesNotMatch(prompt, /—/);
   // the server sends the last 10 titles and the queued seeds, vets every topic, and stores the pillar
   const server = read("src/lib/scheduler-server.ts");
-  assert.match(server, /FROM content_projects WHERE user_id = \$\{s\.user_id\} AND title IS NOT NULL ORDER BY created_at DESC LIMIT 10/);
+  assert.match(server, /FROM content_projects WHERE user_id = \$\{s\.user_id\} AND title IS NOT NULL ORDER BY created_at DESC LIMIT \$\{RECENT_LOOKBACK\}/);
+  assert.equal(RECENT_LOOKBACK, 50, "the last 50 episodes, not 10");
   assert.match(server, /const pillars = pickPillars\(formats, seeds\.map\(\(r\) => pillarOfSource\(r\.src\)\)\);/);
   assert.match(server, /const problems = t \? topicProblems\(t, taken\) : \["missing"\];/);
   assert.match(server, /source: `gemini:\$\{slot\.pillar\}`/);
@@ -156,14 +158,14 @@ test("topic checks: clichés, invented premises and repeats of a recent subject 
 });
 
 // ------------------------------------------------------------------ 2. pacing: line windows, callouts, the guardrail
-test("pacing: Comedy Debate 10-12 lines (default 11), Koran Kinetik 12-14 with 2-3 spaced takeovers; 5-stage blueprint; callouts max 4 words", () => {
-  assert.deepEqual(lineRange("comedy_debate"), [10, 12]);
-  assert.deepEqual(lineRange("koran_kinetik"), [12, 14]);
-  assert.equal(targetFor("comedy_debate", 14), 11, "the default tunable gives an 11-line debate");
+test("pacing: Comedy Debate 12-14 lines (default 13), Koran Kinetik 13-15 with 2-3 spaced takeovers; 5-stage blueprint; callouts max 4 words", () => {
+  assert.deepEqual(lineRange("comedy_debate"), [12, 14]);
+  assert.deepEqual(lineRange("koran_kinetik"), [13, 15]);
+  assert.equal(targetFor("comedy_debate", 14), 13, "the default tunable gives a 13-line debate");
   assert.equal(targetFor("koran_kinetik", 14), 14);
-  // the prompt resolves the tunable itself, so the scheduler hands it the raw tunable: resolved twice, 11 becomes 10
-  assert.match(showBiblePrompt({ format: "comedy_debate", label: "Comedy Debate", brief: "b", seed: "s", bankProps: "", targetLines: 14 }), /targetkan 11 baris/);
-  assert.equal(targetFor("comedy_debate", targetFor("comedy_debate", 14)), 10, "targetFor is not idempotent");
+  // the prompt resolves the tunable itself, so the scheduler hands it the raw tunable: resolved twice, 13 becomes 12
+  assert.match(showBiblePrompt({ format: "comedy_debate", label: "Comedy Debate", brief: "b", seed: "s", bankProps: "", targetLines: 14 }), /targetkan 13 baris/);
+  assert.equal(targetFor("comedy_debate", targetFor("comedy_debate", 14)), 12, "targetFor is not idempotent");
   const slotSrc = read("src/lib/scheduler-server.ts");
   assert.match(slotSrc, /targetLines: tunableTarget,/);
   assert.doesNotMatch(slotSrc, /showBiblePrompt\(\{[^}]*targetLines: targetFor/);
@@ -171,9 +173,9 @@ test("pacing: Comedy Debate 10-12 lines (default 11), Koran Kinetik 12-14 with 2
   for (const f of ["comedy_debate", "koran_kinetik"] as const) {
     const p = showBiblePrompt({ format: f, label: f, brief: "b", seed: "Syarat kerja maksimal 25 tahun", bankProps: "" });
     assert.match(p, /BLUEPRINT 5 TAHAP/);
-    assert.match(p, /\(1\) COLD STAKE HOOK, baris 1 \(0:00-0:03\)/);
+    assert.match(p, /\(1\) COLD STAKE HOOK, baris 1 \(0:00-0:03, MAKSIMAL 8 kata, di tengah adu argumen\)/);
     assert.match(p, /\(2\) PING-PONG KONTRAS, baris 2-4: minimal 2 interjeksi kilat/);
-    assert.match(p, /\(3\) INSIGHT \+ BUKTI.*SATU mekanisme \/ konsep ber-NAMA yang nyata \+ SATU angka konkret.*MAKSIMAL 2 baris penjelasan \/ info berturut-turut/);
+    assert.match(p, /\(3\) INSIGHT \+ BUKTI.*WAJIB 3-4 beat ISI yang substantif.*hitungan Rupiah.*SATU mekanisme \/ konsep \/ studi ber-NAMA yang nyata.*taruhan dunia nyata.*MAKSIMAL 2 baris penjelasan \/ info berturut-turut/);
     assert.match(p, /\(4\) RESET BATIN.*TENTANG TOPIK INI.*tidak ada yang menjawab atau bereaksi dengan suara/);
     assert.match(p, /\(5\) PAYOFF \+ CTA SHARE.*BUKAN ceramah moral/);
     assert.ok(p.includes(SHARE_CTA_EXAMPLE));
@@ -181,15 +183,17 @@ test("pacing: Comedy Debate 10-12 lines (default 11), Koran Kinetik 12-14 with 2
     assert.match(p, /DILARANG 3 baris berturut-turut/);
   }
   assert.match(FORMAT_SPEC.koran_kinetik.structure, /2-3 statCard layout takeover yang diberi jarak \(tidak pernah berurutan\)/);
-  assert.match(FORMAT_SPEC.comedy_debate.structure, /baris 5-7 \(0:15-0:25\)/);
-  assert.match(FORMAT_SPEC.comedy_debate.structure, /RESET BATIN, baris 8-9/, "the thought bubbles come early, before the payoff");
+  assert.match(FORMAT_SPEC.comedy_debate.structure, /baris 5-9 \(0:15-0:38\)/);
+  assert.match(FORMAT_SPEC.comedy_debate.structure, /RESET BATIN, baris 10-11/, "the thought bubbles come after the substance, before the payoff");
+  assert.match(FORMAT_SPEC.koran_kinetik.structure, /RESET BATIN, baris 11-12/);
   assert.equal(CALLOUT_MAX_WORDS, 4);
-  // the Pattern Analyst's guardrail matches: 10-16 lines, the names never shortened
-  assert.match(SHOW_BIBLE_GUARDRAIL, /10 to 16 lines/);
+  // the Pattern Analyst's guardrail matches: 12-15 lines, the names never shortened
+  assert.match(SHOW_BIBLE_GUARDRAIL, /12 to 15 lines/);
   assert.match(SHOW_BIBLE_GUARDRAIL, /Never shorten either name \(no "Cu", "Co"/);
-  assert.equal(showBibleViolation("Keep Comedy Debates to 11 lines."), null);
-  assert.equal(showBibleViolation("Write 18 lines with more context."), "line count outside 10-16");
-  assert.equal(showBibleViolation("Cut scripts down to 9 lines."), "line count outside 10-16");
+  assert.equal(showBibleViolation("Keep Comedy Debates to 13 lines."), null);
+  assert.equal(showBibleViolation("Keep Comedy Debates to 11 lines."), "line count outside 12-15");
+  assert.equal(showBibleViolation("Write 18 lines with more context."), "line count outside 12-15");
+  assert.equal(showBibleViolation("Cut scripts down to 10 lines."), "line count outside 12-15");
   assert.equal(showBibleViolation("Let Co open the episode."), "shortens Uco / Ocu");
   // the Koran Kinetik renderer and the Puck / Charon voices are untouched
   assert.match(read("src/lib/voice/acting.ts"), /GEMINI_VOICES: Record<"uco" \| "ocu", string> = \{ uco: "Puck", ocu: "Charon" \}/);
@@ -197,7 +201,7 @@ test("pacing: Comedy Debate 10-12 lines (default 11), Koran Kinetik 12-14 with 2
 
 // ------------------------------------------------------------------ 3. the extended QA gate
 const L = (speaker: string, text: string, extra: Partial<QaLine> = {}): QaLine => ({ speaker, text, emotion: "deadpan", layout: "standard", kinetic_text: null, ...extra });
-/** An 11-line Comedy Debate in the 5-stage shape (cold hook, ping-pong, one receipt, Uco's then Ocu's thought, share CTA). */
+/** A 13-line Comedy Debate in the 5-stage shape (cold hook, ping-pong, a receipt and real substance, Uco's then Ocu's thought, share CTA). */
 const good: QaLine[] = [
   L("uco", "Lowongan ini minta maksimal 25 tahun, pengalaman lima tahun!", { emotion: "angry", kinetic_text: "MAKS 25 TAHUN" }),
   L("ocu", "Berarti kerja sejak umur dua puluh.", { kinetic_text: "KERJA SEJAK 20" }),
@@ -206,13 +210,15 @@ const good: QaLine[] = [
   L("uco", "Jadi umur 26 udah expired?"),
   L("ocu", "Banyak yang ditolak sistem sebelum dibaca manusia.", { layout: "takeover", stat: "26+ | DITOLAK SEBELUM DIBACA" }),
   L("uco", "Gila, padahal CV gue rapi."),
+  L("ocu", "Riset Ladders: rekruter cuma lihat satu CV tujuh detik.", { emotion: "explaining", kinetic_text: "TUJUH DETIK" }),
+  L("uco", "Tujuh detik? Gue dandan sejam!"),
   L("uco", "Padahal gue juga bohong soal umur.", { thought_bubble: true, emotion: "thought", kinetic_text: "BOHONG SOAL UMUR" }),
   L("ocu", "Dia nggak tahu HRD bisa cek BPJS.", { thought_bubble: true, emotion: "thought", kinetic_text: "HRD CEK BPJS" }),
   L("uco", "Ya udah, gue lamar sambil pura-pura 24 aja.", { kinetic_text: "PURA-PURA 24" }),
   L("ocu", "Kirim ke temen lo yang umurnya lewat 25, terus follow Uco dan Ocu!", { emotion: "cta", kinetic_text: "FOLLOW @UCO.OCU" }),
 ];
 
-test("retention checks: an 11-line debate in the blueprint passes; each failure mode is named", () => {
+test("retention checks: a 13-line debate in the blueprint passes; each failure mode is named", () => {
   assert.deepEqual(qaProblems(good), [], "Uco's then Ocu's thought is the blueprint's reset, not a fault");
   assert.deepEqual(retentionProblems(good, { format: "comedy_debate" }), []);
   const ret = (lines: QaLine[], format: EpisodeFormat = "comedy_debate", rawCallouts?: (string | null)[]) => retentionProblems(lines, { format, rawCallouts }).join("; ");
@@ -228,15 +234,20 @@ test("retention checks: an 11-line debate in the blueprint passes; each failure 
   assert.match(ret(good, "comedy_debate", raw), /line 2: callout "KERJA SEJAK UMUR DUA PULUH" is 5 words \(max 4\)/);
   assert.match(ret(good.map((l, i) => (i === 3 ? { ...l, kinetic_text: "INI DISKRIMINASI USIA YANG NYATA" } : l))), /line 4: callout .* is 5 words/);
   // a line count outside the format window
-  assert.match(ret([...good.slice(0, 10), good[1], good[2], good[1], good[10]]), /14 lines \(Comedy Debate needs 10-12\)/);
-  assert.match(ret(good, "koran_kinetik"), /11 lines \(Koran Kinetik needs 12-14\)/);
+  assert.match(ret([...good.slice(0, 12), good[1], good[2], good[12]]), /15 lines \(Comedy Debate needs 12-14\)/);
+  assert.match(ret([...good.slice(0, 11), good[12]], "koran_kinetik"), /12 lines \(Koran Kinetik needs 13-15\)/);
+  assert.match(ret([...good.slice(0, 10), good[12]]), /11 lines \(Comedy Debate needs 12-14\)/, "the hollow 11-line cut is out");
+  // substance: the middle needs 3-4 beats with Rupiah math, a named mechanism / study, or real stakes
+  const hollow = good.map((l, i) => (i >= 2 && i <= 9 && !l.thought_bubble ? L(l.speaker, "Ah lo mah gitu terus, nyebelin banget sumpah.") : l));
+  assert.match(ret(hollow), /substantive middle beat\(s\) \(needs 3-4/);
+  assert.deepEqual(substanceProblems(good), []);
   // a thought answered aloud
-  const answered = good.map((l, i) => (i === 8 ? L("ocu", "Gue denger lo barusan mikir bohong soal umur!") : l));
-  assert.match(ret(answered), /line 9 answers line 8's silent thought aloud/);
+  const answered = good.map((l, i) => (i === 10 ? L("ocu", "Gue denger lo barusan mikir bohong soal umur!") : l));
+  assert.match(ret(answered), /line 11 answers line 10's silent thought aloud/);
   // a preachy ending, a CTA without a share trigger
-  const preachy = [...good.slice(0, 9), L("uco", "Mulai sekarang kita harus bijak dalam melamar kerja."), good[10]];
+  const preachy = [...good.slice(0, 11), L("uco", "Mulai sekarang kita harus bijak dalam melamar kerja."), good[12]];
   assert.match(ret(preachy), /the ending lectures \("mulai sekarang"\)/i);
-  const noShare = [...good.slice(0, 10), L("ocu", "Follow @uco.ocu biar nggak ketipu lagi!", { emotion: "cta" })];
+  const noShare = [...good.slice(0, 12), L("ocu", "Follow @uco.ocu biar nggak ketipu lagi!", { emotion: "cta" })];
   assert.match(ret(noShare), /the CTA has no share trigger/);
   // the Affiliate Debate keeps its own window and basket CTA: only the callout and thought checks apply
   assert.deepEqual(retentionProblems(noShare, { format: "affiliate" }), []);
@@ -437,6 +448,6 @@ test("zero Anthropic: the topic engine, the scheduler, the rework helper and its
     assert.doesNotMatch(read(entry), /@anthropic-ai|api\.anthropic\.com|ANTHROPIC_API_KEY|claude-(opus|sonnet|haiku|fable)/i, entry);
   }
   // topics are written by Gemini (gemini-text), the only model call in the engine
-  assert.match(read("src/lib/scheduler-server.ts"), /await geminiText\(topicPrompt\(\{ slots, recent, hint: s\.topic_hint \}\), \{ schema: SEED_SCHEMA, temperature: 0\.95, thinking: "utility" \}\)/);
+  assert.match(read("src/lib/scheduler-server.ts"), /await geminiText\(topicPrompt\(\{ slots, recent: recentSubjects\(recent\), hint: s\.topic_hint \}\), \{ schema: SEED_SCHEMA, temperature: 0\.95, thinking: "utility" \}\)/);
   assert.doesNotMatch(read("scripts/rework-schedule.mts"), /gemini|fetch\(/i, "the rework uses the curated bank: no model call at all");
 });

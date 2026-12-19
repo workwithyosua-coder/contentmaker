@@ -45,7 +45,7 @@ export const ACCENT_BUDGET = { max: 3, minGap: 3 } as const;
 /** Frame (inside a beat) where the kinetic stamp slams in without a recording (kept for the asset checklist). */
 export const KINETIC_SLAM = 10;
 /** Frame (inside a beat) where its on-screen callout lands: as the voice starts (the outro card: frame 10). */
-export const kineticAt = (b: Pick<Beat, "speechStart" | "line">) => (b.line === null ? KINETIC_SLAM : b.speechStart);
+export const kineticAt = (b: Pick<Beat, "speechStart" | "line"> & { hookAnchor?: boolean }) => (b.hookAnchor ? 0 : b.line === null ? KINETIC_SLAM : b.speechStart);
 
 /** Frame (inside the beat) of the k-th sound effect the script names for a line: from the moment the voice starts,
  *  6 frames apart (never before the character begins talking). */

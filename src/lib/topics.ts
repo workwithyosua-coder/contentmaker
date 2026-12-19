@@ -97,12 +97,75 @@ const contentWords = (s: string) =>
     .filter((w) => w.length >= 3 && !STOP.has(w));
 
 /**
- * Two topics are the same core subject: they share a content-word pair in a row ("mandi malam", "air alkali"), or a
- * third of their content words.
+ * Normalized core subjects: one concept written many ways ("antibiotik" / "antimikroba" / "AMR", "jalan tol" / "jalur
+ * tol" / "induced demand", "hoaks WA" / "pesan berantai grup keluarga"). Two topics naming the same key are the same
+ * subject, whatever their other words.
+ */
+export const SUBJECT_KEYS: { key: string; rx: RegExp }[] = [
+  { key: "antibiotik", rx: /antibiotik|antimikroba|\bamr\b|bakteri kebal/i },
+  { key: "jalan tol", rx: /\b(jalan|jalur|lajur) tol\b|\btol (baru|tambahan)\b|induced demand|paradoks braess/i },
+  { key: "dunning-kruger", rx: /dunning[- ]?kruger|merasa (paling )?(ahli|pinter|pintar)|sok tahu/i },
+  { key: "usia 25", rx: /(maks(imal)?|batas|usia|umur)\s*25\s*(tahun|th)?|\b25 tahun\b/i },
+  { key: "hoaks wa", rx: /hoaks|hoax|pesan berantai|grup wa|grup keluarga|broadcast wa/i },
+  { key: "kelas cepat kaya", rx: /(kelas|kursus|seminar) .{0,20}(cepat )?kaya|cepat kaya|survivorship bias/i },
+  { key: "mandi malam", rx: /mandi malam/i },
+  { key: "kopi susu", rx: /kopi\s*susu/i },
+  { key: "generasi sandwich", rx: /generasi sandwich|sandwich generation|nanggung (ortu|orang tua)/i },
+  { key: "pinjol", rx: /\bpinjol\b|pinjaman online/i },
+  { key: "judol", rx: /\bjudol\b|judi online|slot online/i },
+  { key: "phishing apk", rx: /\bapk\b|phishing|kloning suara|deepfake|penipuan suara/i },
+  { key: "data bocor", rx: /data (pribadi )?bocor|kebocoran data|\bnik\b|pelindungan data|\bpdp\b/i },
+  { key: "gula tersembunyi", rx: /gula|manis(an)? kemasan/i },
+  { key: "mikroplastik", rx: /mikroplastik|plastik dipanaskan|microwave/i },
+  { key: "utang tidur", rx: /utang tidur|kurang tidur|begadang/i },
+  { key: "pm2.5", rx: /pm\s*2[.,]5|polusi udara|kualitas udara/i },
+  { key: "penurunan tanah", rx: /penurunan tanah|tanah (ambles|turun)|land subsidence|jakarta tenggelam/i },
+  { key: "langganan", rx: /(?<!berhenti )langganan|subscription/i },
+  { key: "rumah dp", rx: /harga rumah|\bdp\b|\bkpr\b|cicilan rumah/i },
+  { key: "asuransi", rx: /asuransi|klaim ditolak/i },
+  { key: "lembur", rx: /lembur/i },
+  { key: "magang", rx: /magang|internship/i },
+  { key: "doomscrolling", rx: /doomscroll|infinite scroll|scroll(ing)? jam|algoritma kemarahan/i },
+  { key: "kesepian", rx: /kesepian|loneliness/i },
+  { key: "dark pattern", rx: /dark pattern|berhenti langganan|tombol (batal|berhenti)/i },
+  { key: "layanan publik viral", rx: /viral dulu|no viral no justice|sp4n|lapor!/i },
+];
+/** A topic's tension, without its "Taruhannya: ..." stake sentence. */
+const tensionOf = (topic: string) => topic.split(/taruhannya\s*:/i)[0];
+export const subjectKeys = (text: string) => SUBJECT_KEYS.filter((k) => k.rx.test(text)).map((k) => k.key);
+
+/** How many recent episodes and queued seeds the topic engine looks back over for repeats. */
+export const RECENT_LOOKBACK = 50;
+/** How many recent subjects the Gemini topic prompt lists as off-limits (concise: the subject, not the whole topic). */
+export const PROMPT_EXCLUSIONS = 40;
+
+/**
+ * The recent topics as a short negative list for the prompt: each one's tension (before "Taruhannya:"), its concept
+ * keys first, de-duplicated by subject, at most 40.
+ */
+export function recentSubjects(recent: (string | null | undefined)[], max = PROMPT_EXCLUSIONS): string[] {
+  const out: string[] = [];
+  for (const r of recent) {
+    const t = String(r ?? "").split(/taruhannya\s*:/i)[0].replace(/\s+/g, " ").trim().slice(0, 90);
+    if (t.length < 3 || out.some((o) => sameSubject(o, t))) continue;
+    const keys = subjectKeys(String(r));
+    out.push(keys.length ? `${keys.join(", ")}: ${t}` : t);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/**
+ * Two topics are the same core subject: they name the same concept key ("antibiotik", "jalan tol", "hoaks wa"), share
+ * a content-word pair in a row ("mandi malam", "air alkali"), or a third of their content words.
  */
 export function sameSubject(a: string, b: string): boolean {
-  const A = contentWords(a);
-  const B = contentWords(b);
+  const ka = subjectKeys(a);
+  if (ka.length && subjectKeys(b).some((k) => ka.includes(k))) return true;
+  // the words of the tension itself: the "Taruhannya: ..." stake sentence shares generic words ("hitungan", "riset",
+  // "biaya") across unrelated topics
+  const A = contentWords(tensionOf(a));
+  const B = contentWords(tensionOf(b));
   if (!A.length || !B.length) return false;
   const pairs = (w: string[]) => new Set(w.slice(1).map((x, i) => `${w[i]} ${x}`));
   const pb = pairs(B);
@@ -168,7 +231,7 @@ Tulis ${p.slots.length} topik episode, satu per slot di bawah (urutannya sama). 
 - berupa ketegangan yang layak diperdebatkan (judul pendek, mis. "X: Y atau Z?"), lalu satu kalimat "Taruhannya: ..." yang menyebut SATU konsep, studi, data resmi, atau hitungan nyata yang bisa dicek;
 - maksimal 35 kata, tanpa em dash, tanpa angka atau studi karangan, tanpa premis karangan ("aturan viral kantor", "katanya di sosmed").
 DILARANG topik klise gaya hidup receh: ${CLICHES.map((c) => c.label).join(", ")}.
-DILARANG mengulang subjek yang sama dengan topik terbaru ini (termasuk variasinya):
+DILARANG mengulang subjek / konsep yang sama dengan ${p.recent.length || "0"} topik terbaru ini (termasuk variasi, sinonim, dan sudut lain dari konsep yang sama):
 ${p.recent.map((r) => `- ${one(r)}`).join("\n") || "- (belum ada)"}
 ${p.hint ? `Arah dari kreator (boleh dipakai SEKALI kalau subjeknya belum ada di daftar di atas, jangan diulang-ulang): ${one(p.hint)}\n` : ""}Slot:
 ${p.slots.map((s, i) => `${i + 1}. Format ${s.formatLabel}. Pilar: ${pillarById(s.pillar)!.label} (contoh arah: ${pillarById(s.pillar)!.brief}).`).join("\n")}
@@ -196,9 +259,9 @@ export const TOPIC_BANK: BankTopic[] = [
   { pillar: "career", format: "koran_kinetik", topic: "Syarat Kerja Maksimal 25 Tahun: Cari Talent atau Cari yang Gampang Disuruh? Taruhannya: diskriminasi usia di lowongan dan aturan Kemnaker soal syarat usia." },
   { pillar: "health", format: "comedy_debate", topic: "Beli Antibiotik Tanpa Resep Buat Flu: Cepet Sembuh atau Cetak Bakteri Kebal? Taruhannya: flu itu virus, dan resistensi antimikroba (AMR) yang diperingatkan WHO." },
   { pillar: "environment", format: "koran_kinetik", topic: "Nambah Jalur Tol Malah Makin Macet: Salah Mobil atau Salah Desain Kota? Taruhannya: induced demand dan paradoks Braess, jam hidup yang habis di jalan." },
-  { pillar: "tech", format: "comedy_debate", topic: "Penipuan Suara AI & File APK di Grup Keluarga: Kenapa Orang Pinter Tetap Kena? Taruhannya: kloning suara dari beberapa detik rekaman dan psikologi urgensi." },
-  { pillar: "economy", format: "koran_kinetik", topic: "Generasi Sandwich Gaji UMR: Nanggung Ortu dan Anak, Kapan Nabung Buat Diri Sendiri? Taruhannya: hitungan UMR Jabodetabek lawan biaya dua generasi." },
-  { pillar: "society", format: "comedy_debate", topic: "Anak Sebagai Investasi Orang Tua: Bakti atau Beban Turun-temurun? Taruhannya: siklus generasi sandwich dan ekspektasi balas budi." },
+  { pillar: "tech", format: "comedy_debate", topic: "Penipuan Suara AI & File APK ke Keluarga: Kenapa Orang Pinter Tetap Kena? Taruhannya: kloning suara dari beberapa detik rekaman dan psikologi urgensi." },
+  { pillar: "economy", format: "koran_kinetik", topic: "Generasi Sandwich Bergaji Pas-pasan: Nanggung Ortu dan Anak, Kapan Mikirin Diri Sendiri? Taruhannya: hitungan UMR Jabodetabek lawan biaya dua generasi." },
+  { pillar: "society", format: "comedy_debate", topic: "Anak Sebagai Investasi Orang Tua: Bakti atau Beban Turun-temurun? Taruhannya: ekspektasi balas budi dan tekanan finansial ke anak pertama." },
   { pillar: "consumer", format: "comedy_debate", topic: "Kelas Cara Cepat Kaya: Bukti Sukses atau Cuma Survivorship Bias? Taruhannya: kita cuma lihat yang berhasil, ribuan yang rugi diam." },
   { pillar: "civic", format: "koran_kinetik", topic: "Viral Dulu Baru Diperbaiki: Kenapa Layanan Publik Nunggu Masuk FYP? Taruhannya: kanal pengaduan resmi seperti SP4N-LAPOR! yang jarang dipakai." },
   { pillar: "career", format: "comedy_debate", topic: "Magang Nggak Dibayar Demi Pengalaman: Investasi Karier atau Tenaga Kerja Gratis? Taruhannya: hitungan biaya hidup magang berbulan-bulan tanpa uang saku." },
@@ -215,6 +278,32 @@ export const TOPIC_BANK: BankTopic[] = [
   { pillar: "society", format: "comedy_debate", topic: "Ribuan Followers Tapi Kesepian: Kenapa Kota Besar Bikin Kita Makin Sendiri? Taruhannya: riset kesepian dan dampaknya ke kesehatan." },
   { pillar: "economy", format: "koran_kinetik", topic: "Gaji UMR Lawan Harga Rumah Jabodetabek: Berapa Tahun Nabung Buat DP? Taruhannya: hitungan DP dan cicilan lawan UMR 2025." },
   { pillar: "health", format: "koran_kinetik", topic: "Wadah Plastik Dipanaskan di Microwave: Makan Siang Plus Mikroplastik? Taruhannya: riset pelepasan mikroplastik saat plastik dipanaskan." },
+  // the 40+ bank (PR #81): at least 5 per pillar, so the fallback cycles the whole bank instead of repeating every 5 days
+  { pillar: "career", format: "koran_kinetik", topic: "Lowongan Tulis Gaji Kompetitif: Kenapa Perusahaan Takut Nyebut Angka? Taruhannya: transparansi gaji, posisi tawar pelamar, dan jarak gaji fresh graduate dengan UMR." },
+  { pillar: "career", format: "comedy_debate", topic: "AI Gantikan Kerjaan Admin dan Entry Level: Lulusan Baru Mulai Dari Mana? Taruhannya: laporan WEF Future of Jobs soal pekerjaan administratif yang paling cepat hilang." },
+  { pillar: "career", format: "comedy_debate", topic: "Quiet Quitting atau Burnout: Kerja Seadanya Itu Malas atau Bertahan Hidup? Taruhannya: burnout diakui WHO sebagai fenomena kerja di ICD-11." },
+  { pillar: "career", format: "koran_kinetik", topic: "Inflasi Gelar: Jaga Toko Wajib S1, Ijazah Masih Ada Harganya? Taruhannya: data BPS pengangguran terbuka lulusan universitas dan biaya kuliah empat tahun." },
+  { pillar: "economy", format: "koran_kinetik", topic: "Naik Gaji Tapi Tetap Bokek: Kenapa Gaya Hidup Selalu Ikut Naik? Taruhannya: lifestyle inflation dan hitungan kenaikan gaji 10 persen yang habis buat cicilan baru." },
+  { pillar: "economy", format: "comedy_debate", topic: "Dana Pensiun Nanti Aja, Masih Muda: Bunga Majemuk Setuju Nggak? Taruhannya: hitungan menabung 500 ribu sebulan yang dimulai sepuluh tahun lebih awal." },
+  { pillar: "economy", format: "koran_kinetik", topic: "PPN Naik Satu Persen: Kok Belanja Bulanan Kerasa Naik Lebih Banyak? Taruhannya: efek berantai pajak pertambahan nilai di setiap rantai pasok." },
+  { pillar: "tech", format: "comedy_debate", topic: "Satu Password Buat Semua Akun: Praktis atau Undangan Buat Peretas? Taruhannya: credential stuffing, satu akun bobol lalu semua ikut kebuka." },
+  { pillar: "tech", format: "koran_kinetik", topic: "HRD Cek Medsos Pelamar: Jejak Digital Lama Bisa Bikin Gagal Kerja? Taruhannya: survei rekruter soal pemeriksaan media sosial sebelum wawancara." },
+  { pillar: "health", format: "comedy_debate", topic: "Mandi Malam Bikin Rematik: Mitos Zaman Nenek atau Ada Buktinya? Taruhannya: penyebab rematik menurut dokter dan kenapa mitos kesehatan susah mati." },
+  { pillar: "health", format: "koran_kinetik", topic: "Duduk Delapan Jam Sehari: Olahraga Seminggu Sekali Cukup Nebus? Taruhannya: riset perilaku sedentari dan risiko penyakit jantung." },
+  { pillar: "environment", format: "koran_kinetik", topic: "Jakarta Ambles Tiap Tahun: Kenapa Sumur Bor Kita Ikut Bikin Tenggelam? Taruhannya: penurunan tanah karena air tanah disedot dan tanggul laut raksasa." },
+  { pillar: "environment", format: "koran_kinetik", topic: "Sampah Sachet Satu Kali Pakai: Murah di Kasir, Mahal di TPST? Taruhannya: kapasitas TPST Bantargebang dan sampah plastik yang nggak bisa didaur ulang." },
+  { pillar: "environment", format: "koran_kinetik", topic: "Burung Kicau Dijual Online: Hobi atau Bikin Satwa Endemik Punah? Taruhannya: daftar satwa dilindungi dan populasi jalak bali di alam liar." },
+  { pillar: "environment", format: "koran_kinetik", topic: "Banjir Tiap Musim Hujan: Salah Curah Hujan atau Lahan Resapan yang Hilang? Taruhannya: alih fungsi daerah resapan jadi beton dan biaya kerugian banjir." },
+  { pillar: "society", format: "comedy_debate", topic: "Baru Nonton Satu Video Langsung Merasa Ahli: Kenapa Yang Paling Yakin Sering Paling Salah? Taruhannya: efek Dunning-Kruger di kolom komentar." },
+  { pillar: "society", format: "comedy_debate", topic: "Ditanya Kapan Nikah Tiap Lebaran: Peduli atau Tekanan Sosial Berkedok Basa-basi? Taruhannya: data BPS usia kawin pertama yang terus naik." },
+  { pillar: "society", format: "comedy_debate", topic: "Kecelakaan di Jalan Malah Direkam: Kenapa Rame-rame Justru Nggak Ada yang Nolong? Taruhannya: efek penonton (bystander effect) dan difusi tanggung jawab." },
+  { pillar: "consumer", format: "koran_kinetik", topic: "Judi Online Ngaku Game Hiburan: Kenapa Bandar Nggak Pernah Rugi? Taruhannya: house edge, ilusi hampir menang, dan laporan PPATK soal perputaran judol." },
+  { pillar: "consumer", format: "comedy_debate", topic: "Harga Coret Diskon 70 Persen: Beneran Murah atau Harganya Dinaikin Dulu? Taruhannya: anchoring bias dan aturan pencantuman harga di UU Perlindungan Konsumen." },
+  { pillar: "consumer", format: "koran_kinetik", topic: "Koin Kripto Viral Naik 1000 Persen: Investasi atau Pump and Dump? Taruhannya: skema pump and dump dan daftar aset kripto legal dari Bappebti." },
+  { pillar: "civic", format: "comedy_debate", topic: "Penerbangan Delay Lima Jam: Penumpang Cuma Bisa Pasrah atau Ada Hak Kompensasi? Taruhannya: aturan Permenhub soal ganti rugi keterlambatan." },
+  { pillar: "civic", format: "koran_kinetik", topic: "Trotoar Jadi Lapak dan Parkiran: Pejalan Kaki Harus Ngalah Sampai Kapan? Taruhannya: hak pejalan kaki di UU Lalu Lintas dan desain kota ramah jalan kaki." },
+  { pillar: "civic", format: "koran_kinetik", topic: "Udah Ada e-KTP Tapi Tetap Diminta Fotokopi: Digitalisasi Setengah Hati? Taruhannya: aturan Dukcapil soal larangan minta fotokopi KTP-el." },
+  { pillar: "civic", format: "comedy_debate", topic: "Kena Tilang Elektronik Padahal Bukan Kita yang Nyetir: Salah Siapa? Taruhannya: cara kerja ETLE, data kepemilikan kendaraan, dan cara sanggah resmi." },
 ];
 
 /**

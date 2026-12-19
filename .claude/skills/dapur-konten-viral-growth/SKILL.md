@@ -43,7 +43,7 @@ and sends per reach as its main Reels signals), not published formulas. /insight
 
 ## 2. The 4 hook archetypes
 
-Line 1 is at most **12 words**, hits a conflict, a number or a contrarian claim, and shows a callout of at most
+Line 1 is at most **8 words**, hits a conflict, a number or a contrarian claim, and shows a callout of at most
 **4 words** or a prop from the first frame. The scheduler rotates archetypes: never the one the last episode used, the
 least recently used first.
 
@@ -85,7 +85,7 @@ the cast speaks **2.2 words per second** on the outro CTA, so the CTA is at most
 
 Line 1 opens one unresolved question (`openLoopQuestion`). Lines 2-4 raise the tension and never answer it: no
 `insight` beat and no "intinya" / "jawabannya" before line 5. The answer or twist lands in the last 2-3 lines before
-the CTA. Comedy Debate stays 10-12 lines, Koran Kinetik 12-14 (PR #76).
+the CTA. Comedy Debate is 12-14 lines, Koran Kinetik 13-15 (PR #81), with 3-4 substantive middle beats.
 
 ## 6. Seamless loop, no outro drop
 
@@ -116,7 +116,7 @@ critique in the slot's run log; `visual_mute_readability` only lowers the score.
 
 | Criterion | Hard | Passes when |
 |---|---|---|
-| `hook_stop_power` | yes | Line 1 is at most 12 words, not slow or meta, states a conflict / number / contrarian claim, with a callout of at most 4 words or a prop (5 points off when it doesn't read as the assigned archetype) |
+| `hook_stop_power` | yes | Line 1 is at most 8 words, not slow or meta, states a conflict / number / contrarian claim, with a callout of at most 4 words or a prop (5 points off when it doesn't read as the assigned archetype) |
 | `open_loop_hold` | yes | The brief has an open-loop question and nothing resolves it by line 4 |
 | `send_target_specificity` | yes | The send target is specific and the CTA sends it to them |
 | `zero_slow_outro` | yes | No generic like / subscribe CTA and the CTA fits 3.5 s (7 words) |

@@ -253,11 +253,11 @@ if (args.includes("--prep")) {
 // Optional puppet sprites, SFX and props (public/cast, public/sfx, public/props at the repo root): refresh the list of what exists and
 // copy them next to the episode audio so the bundle can serve them. Missing ones fall back (SVG cast, no SFX).
 const assets = writeAssetManifest();
-for (const dir of ["cast", "sfx", "props"]) {
+for (const dir of ["cast", "sfx", "props", "scenes"]) {
   const src = path.join(here, "..", "public", dir);
   if (existsSync(src)) cpSync(src, path.join(pub, dir), { recursive: true });
 }
-log(`assets: ${assets.cast.length} cast sprites, ${assets.sfx.length} sound effects, ${assets.props.length} props`);
+log(`assets: ${assets.cast.length} cast sprites, ${assets.sfx.length} sound effects, ${assets.props.length} props, ${assets.scenes.length} scene backdrops${direction.scene ? ` (this episode: ${direction.scene}${assets.scenes.some((f) => f.startsWith(`${direction.scene}.`)) ? "" : ", file missing: paper texture"})` : ""}`);
 if (direction.bgm) {
   // the music bed the video will load (same order as bgmFile(): uploaded urgent, repo urgent, uploaded bed, repo bed),
   // from the manifest just written (the imported one is from the last commit)

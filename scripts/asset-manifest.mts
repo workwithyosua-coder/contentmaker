@@ -2,6 +2,7 @@
 //   public/cast/{uco|ocu}/{emotion}-{closed|open}.png   illustrated puppet sprites (see video/src/cast/README.md)
 //   public/sfx/{whoosh|stamp|pop}.mp3                     sound effects
 //   public/props/{name}.png                              illustrated props (see video/src/props/library.ts)
+//   public/scenes/{scene}.jpg|webp|png                    illustrated scene backdrops (see video/src/scenes.ts)
 // Writes video/src/assets/assetManifest.json. Runs before `next build` (prebuild) and before every render, so files
 // added straight to GitHub are picked up on the next deploy / render without touching code.
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -28,12 +29,12 @@ function list(dir: string, ext: RegExp): string[] {
  *  they load from their HTTPS URLs. */
 export function writeAssetManifest(extra: { props?: string[]; sfx?: string[] } = {}) {
   const merge = (a: string[], b: string[] = []) => [...new Set([...a, ...b])].sort();
-  const manifest = { cast: list("cast", /\.png$/i), sfx: merge(list("sfx", /\.(mp3|wav)$/i), extra.sfx), props: merge(list("props", /\.png$/i), extra.props) };
+  const manifest = { cast: list("cast", /\.png$/i), sfx: merge(list("sfx", /\.(mp3|wav)$/i), extra.sfx), props: merge(list("props", /\.png$/i), extra.props), scenes: list("scenes", /\.(jpe?g|webp|png)$/i) };
   writeFileSync(path.join(root, "video/src/assets/assetManifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   return manifest;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
   const m = writeAssetManifest();
-  console.log(`asset manifest: ${m.cast.length} cast sprites, ${m.sfx.length} sound effects, ${m.props.length} props`);
+  console.log(`asset manifest: ${m.cast.length} cast sprites, ${m.sfx.length} sound effects, ${m.props.length} props, ${m.scenes.length} scenes`);
 }

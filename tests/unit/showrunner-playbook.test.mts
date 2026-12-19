@@ -144,7 +144,7 @@ test("playbook: a duplicate reinforces, a new rule at 12 active pauses the weake
   assert.equal(canActivate(12), false);
   // the server applies the plan atomically and checks the cap on resume
   const server = read("src/lib/insights/server.ts");
-  assert.match(server, /const plan = planLesson\(existing, rule\);/);
+  assert.match(server, /const plan = planLesson\(existing, rule, source\);/);
   assert.match(server, /if \(!canActivate\(n\)\) throw new Error/);
 });
 
@@ -172,20 +172,20 @@ test("playbook prompt block: at most 12 rules, flattened so a stored rule can't 
   assert.match(slot, /playbook: playbookText,\s*targetLines: tunableTarget,/);
 });
 
-test("target line count picks a length inside the format window (Comedy Debate 3 fewer, default 11) and never widens it", () => {
-  assert.deepEqual(lineRange("koran_kinetik"), [12, 14]);
-  assert.deepEqual(lineRange("comedy_debate"), [10, 12]);
+test("target line count picks a length inside the format window (Comedy Debate 1 fewer, default 13) and never widens it", () => {
+  assert.deepEqual(lineRange("koran_kinetik"), [13, 15]);
+  assert.deepEqual(lineRange("comedy_debate"), [12, 14]);
   for (const t of [12, 13, 14, 15, 16, null]) for (const f of ["comedy_debate", "koran_kinetik"] as const) {
     const [lo, hi] = lineRange(f);
     assert.ok(targetFor(f, t) >= lo && targetFor(f, t) <= hi, `${f} target ${t} stays in ${lo}-${hi}`);
   }
-  assert.deepEqual([12, 13, 14, 15, 16, null].map((t) => targetFor("comedy_debate", t)), [10, 10, 11, 12, 12, 11]);
-  assert.deepEqual([12, 13, 14, 15, 16, null].map((t) => targetFor("koran_kinetik", t)), [12, 13, 14, 14, 14, 14]);
+  assert.deepEqual([12, 13, 14, 15, 16, null].map((t) => targetFor("comedy_debate", t)), [12, 12, 13, 14, 14, 13]);
+  assert.deepEqual([12, 13, 14, 15, 16, null].map((t) => targetFor("koran_kinetik", t)), [13, 13, 14, 15, 15, 14]);
   assert.deepEqual([12, 14, 16].map((t) => targetFor("affiliate", t)), [13, 14, 15], "the Affiliate Debate stays 13-15");
-  const lines = Array.from({ length: 15 }, (_, i) => ({ speaker: i % 2 ? "ocu" : "uco", text: "Baris yang cukup panjang untuk dihitung", emotion: "deadpan", layout: "standard" })) as never;
-  assert.ok(showBibleProblems(lines, "koran_kinetik").some((p) => /15 lines \(max 14/.test(p)));
-  assert.match(showBiblePrompt({ format: "comedy_debate", label: "Comedy Debate", brief: "b", seed: "s", bankProps: "", targetLines: 14 }), /10-12 baris termasuk outro CTA \(sekitar 38-46 detik\), targetkan 11 baris/);
-  assert.match(showBiblePrompt({ format: "koran_kinetik", label: "Koran Kinetik", brief: "b", seed: "s", bankProps: "", targetLines: 16 }), /12-14 baris termasuk outro CTA \(sekitar 48-60 detik\), targetkan 14 baris/);
+  const lines = Array.from({ length: 16 }, (_, i) => ({ speaker: i % 2 ? "ocu" : "uco", text: "Baris yang cukup panjang untuk dihitung", emotion: "deadpan", layout: "standard" })) as never;
+  assert.ok(showBibleProblems(lines, "koran_kinetik").some((p) => /16 lines \(max 15/.test(p)));
+  assert.match(showBiblePrompt({ format: "comedy_debate", label: "Comedy Debate", brief: "b", seed: "s", bankProps: "", targetLines: 14 }), /12-14 baris termasuk outro CTA \(sekitar 48-56 detik\), targetkan 13 baris/);
+  assert.match(showBiblePrompt({ format: "koran_kinetik", label: "Koran Kinetik", brief: "b", seed: "s", bankProps: "", targetLines: 16 }), /13-15 baris termasuk outro CTA \(sekitar 55-65 detik\), targetkan 15 baris/);
 });
 
 test("engagement score: shares, saves, comments and watch time outweigh raw views", () => {

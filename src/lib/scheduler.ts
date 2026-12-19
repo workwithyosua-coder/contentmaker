@@ -352,7 +352,7 @@ export type DraftLine = {
   prop?: string | null;
   thought?: boolean;
 };
-export type DraftScript = { title?: string; lines?: DraftLine[]; propSpecs?: unknown; viral?: unknown };
+export type DraftScript = { title?: string; lines?: DraftLine[]; propSpecs?: unknown; viral?: unknown; scene?: unknown };
 
 /** Sound effects a script may ask for (files in public/sfx). */
 export const SFX_NAMES = ["whoosh", "pop", "stamp", "record-scratch", "ding"] as const;

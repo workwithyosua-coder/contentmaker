@@ -7,9 +7,9 @@
 export const HANDLE_SPELLINGS = /(?:\b(?:akun|account)\s+)?@?\buco\s*(?:\.|\s(?:titik|dot)\s)\s*ocu\b/gi;
 
 const RULES: [RegExp, string][] = [
-  // the show's handle, "@uco.ocu" (or spelled out: "uco titik ocu", "uco dot ocu") → "Uco Ocu", never a spoken dot
-  // (then "Uco" → "U-co" below)
-  [HANDLE_SPELLINGS, "Uco Ocu"],
+  // the show's handle, "@uco.ocu" (or spelled out: "uco titik ocu", "uco dot ocu") → "Uco dan Ocu", the show's
+  // name said naturally, never a spoken dot (then "Uco" → "U-co" below)
+  [HANDLE_SPELLINGS, "Uco dan Ocu"],
   // "&" between words → "dan" (also "&amp;" from pasted HTML)
   [/\s*&(?:amp;)?\s*/g, " dan "],
   // the character's name, any case, as a whole word (keeps a trailing "-nya", "'s" etc.)

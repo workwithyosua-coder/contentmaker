@@ -2,12 +2,12 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { ManualLine } from "./manualScriptParser";
 import type { ProgressUpdate } from "./slotProgress";
-import { CTA_LINE, LEGACY_SHOW_DIRECTION, lineRange, PROP_STYLE, textFreePropPrompt, targetFor, showSchema, showDirection, dropProp, betterAttempt, mapPropSlugs, parsePropSpecs, showBibleProblems, showBiblePrompt, withCta, type PropSpec } from "./showBible";
+import { CTA_LINE, LEGACY_SHOW_DIRECTION, lineRange, PROP_STYLE, textFreePropPrompt, targetFor, showSchema, showDirection, dropProp, betterAttempt, mapPropSlugs, parsePropSpecs, sceneFor, sceneOfDirection, showBibleProblems, showBiblePrompt, withCta, type PropSpec } from "./showBible";
 import manifest from "../../video/src/assets/assetManifest.json";
 import { db } from "./db";
 import { parseSeeds, usageTally } from "./gemini-core";
 import { alreadyGenerated, freshPropsFor, handoffAfterRegenerate, propNamesFor, reusableProps } from "./prop-reuse";
-import { autoFormat, bankTopics, pickPillars, pillarOfSource, topicPrompt, topicProblems, type PillarId } from "./topics";
+import { autoFormat, bankTopics, pickPillars, pillarOfSource, RECENT_LOOKBACK, recentSubjects, topicPrompt, topicProblems, type PillarId } from "./topics";
 import { geminiImage, geminiJson, geminiText } from "./gemini-text";
 import { hookLine } from "./publish/manualCaptions";
 import { saveCaptions } from "./publish/approval";
@@ -15,6 +15,7 @@ import type { PlatformCaptions } from "./publish/captions";
 import { writeCaptionPack } from "./publish/gemini-captions";
 import { conceptProblems, recentConceptTerms, topicConcepts } from "./concepts";
 import { affiliateEnabled } from "./flags";
+import type { SceneId } from "../../video/src/scenes";
 import type { VoiceProvider } from "./voice/acting";
 import {
   ctaFor,
@@ -414,24 +415,27 @@ const SEED_SCHEMA = {
 /**
  * New topics, one per format given (same order), from the 8-pillar editorial rotation (lib/topics.ts): each slot gets
  * a pillar suited to its format (never the same pillar twice in a row, the least recently used first), Gemini writes
- * a high-stakes, debate-worthy topic for it, and a topic that is a banned cliché, an invented premise or a repeat of
- * the last 10 episode titles / queued seeds is replaced from the curated topic bank. Throws with the real reason when
+ * a high-stakes, debate-worthy topic for it (the last 50 subjects listed as off-limits), and a topic that is a banned
+ * cliché, an invented premise or a repeat (by concept, not just title) of the last 50 episode titles / every queued
+ * seed is replaced from the curated 40+ topic bank. Throws with the real reason when
  * Gemini fails (HTTP status, model, message, or what came back when nothing usable did). Stored sources name the
  * pillar: "gemini:<pillar>" or "bank:<pillar>".
  */
 export async function suggestTopics(s: Pick<ScheduleRow, "user_id" | "topic_hint">, formats: EpisodeFormat[]): Promise<{ topic: string; source: string; pillar: PillarId }[]> {
   const sql = db();
   const [titles, seeds] = await Promise.all([
-    sql<{ t: string }[]>`SELECT title AS t FROM content_projects WHERE user_id = ${s.user_id} AND title IS NOT NULL ORDER BY created_at DESC LIMIT 10`,
+    sql<{ t: string }[]>`SELECT title AS t FROM content_projects WHERE user_id = ${s.user_id} AND title IS NOT NULL ORDER BY created_at DESC LIMIT ${RECENT_LOOKBACK}`,
+    // every queued seed, then the last 50 used ones (newest first)
     sql<{ t: string; src: string | null }[]>`
       SELECT topic_seed AS t, topic_source AS src FROM episode_queue WHERE user_id = ${s.user_id} AND topic_seed IS NOT NULL
-      ORDER BY (status = 'queued' AND scheduled_for > now()) DESC, scheduled_for DESC LIMIT 20`,
+        AND (status = 'queued' OR id IN (SELECT id FROM episode_queue WHERE user_id = ${s.user_id} AND topic_seed IS NOT NULL AND status <> 'queued' ORDER BY scheduled_for DESC LIMIT ${RECENT_LOOKBACK}))
+      ORDER BY (status = 'queued' AND scheduled_for > now()) DESC, scheduled_for DESC`,
   ]);
   const recent = [...titles.map((r) => r.t), ...seeds.map((r) => r.t)];
   const pillars = pickPillars(formats, seeds.map((r) => pillarOfSource(r.src)));
   const slots = formats.map((f, i) => ({ format: f, pillar: pillars[i], formatLabel: FORMATS[f === "affiliate" ? "comedy_debate" : f].label }));
   // a structured utility call: thinkingLevel LOW (gemini-core.ts THINKING.utility)
-  const { text, model, usage } = await geminiText(topicPrompt({ slots, recent, hint: s.topic_hint }), { schema: SEED_SCHEMA, temperature: 0.95, thinking: "utility" });
+  const { text, model, usage } = await geminiText(topicPrompt({ slots, recent: recentSubjects(recent), hint: s.topic_hint }), { schema: SEED_SCHEMA, temperature: 0.95, thinking: "utility" });
   console.log(`[scheduler] topic suggester (${model}): ${usage.input} input / ${usage.output} output / ${usage.thoughts} thoughts tokens`);
   const suggested = parseSeeds(text, formats.length);
   if (!suggested.length) throw new Error(`Gemini (${model}) returned no usable topic: "${text.replace(/\s+/g, " ").slice(0, 160)}"`);
@@ -656,6 +660,8 @@ export async function scriptSlot(
     rawCallouts: (string | null)[];
     brief: ViralBrief | null;
     briefProblems: string[];
+    /** the illustrated backdrop (Gemini's pick, else the pillar's, else the topic's words) */
+    scene: SceneId;
   };
   const write = async (strict: string[] | undefined, temperature: number): Promise<Attempt> => {
     const draft = await geminiJson<DraftScript>(
@@ -692,7 +698,8 @@ export async function scriptSlot(
       .filter((d) => (d.speaker === "uco" || d.speaker === "ocu") && String(d.text ?? "").trim())
       .map((d) => (d.thought === true || d.thought_bubble === true || String(d.pose ?? d.emotion ?? "").toLowerCase() === "thought" ? null : (d.callout ?? null)));
     while (rawCallouts.length < lines.length) rawCallouts.push(null);
-    return { title: clean.title, lines, problems: [...showBibleProblems(lines, format), ...conceptProblems(topicConcepts(seed, vb?.brief), lines)], props: used, names, rawCallouts, brief: vb?.brief ?? null, briefProblems: vb?.problems ?? [] };
+    const scene = sceneFor({ scene: draft.scene, pillar: pillarOfSource(s.topic_source), topic: seed });
+    return { scene, title: clean.title, lines, problems: [...showBibleProblems(lines, format), ...conceptProblems(topicConcepts(seed, vb?.brief), lines)], props: used, names, rawCallouts, brief: vb?.brief ?? null, briefProblems: vb?.problems ?? [] };
   };
   let best: Attempt | null = null;
   let lastError = "";
@@ -753,6 +760,7 @@ export async function scriptSlot(
   // the episode's fresh props: reused ones are already done, the rest go to the image model next (worker prop steps)
   const freshProps = freshPropsFor(best.props, best.names, reuse);
   const reusedCount = freshProps.filter((x) => x.status === "done").length;
+  qa.push(`Scene: ${best.scene}`);
   qa.push(usage.line({ generated: freshProps.length - reusedCount, reused: reusedCount }));
   for (const l of qa) console.log(`[scheduler] slot ${id} ${l}`);
   const viral: ViralMeta | null = best.brief
@@ -779,7 +787,7 @@ export async function scriptSlot(
     INSERT INTO scripts (project_id, version, title, target_duration_s, lines, sources, feedback, direction, custom, approved_at)
     VALUES (${p.id}, 1, ${title}, ${seconds}, ${sql.json(script.lines as never)}, '[]',
             ${`Autonomous scheduler: ${FORMATS[format].label}, Uco & Ocu Show Bible, written by Gemini from the topic seed "${seed}".${best.problems.length ? ` Still short of the Show Bible after one retry: ${best.problems.join("; ")}.` : ""}${qa.length ? ` ${qa.join(" | ")}.` : ""}`},
-            ${showDirection(r.visual_style)}, true, now())`;
+            ${showDirection(r.visual_style, best.scene)}, true, now())`;
   await saveCaptions(p.id, viral ? { ...pack.captions, viral } : pack.captions);
   // the Affiliate Debate's distribution copy (real links or explicit placeholders), and the product marked used once
   if (product) {
@@ -1063,7 +1071,9 @@ export async function startSlotRender(
   await db()`UPDATE content_projects SET video_style = ${style}, updated_at = now() WHERE id = ${s.episode_id}`;
   // drafts scripted with an earlier scheduler direction get the current one (BGM, natural pacing); only the
   // scheduler's own direction (it starts with the outro line), never one a person wrote
-  await db()`UPDATE scripts SET direction = ${showDirection(style)} WHERE project_id = ${s.episode_id} AND custom AND (direction IS NULL OR direction LIKE ${LEGACY_SHOW_DIRECTION + "%"})`;
+  // (the episode's "Scene: <slug>" line is kept)
+  const [cur] = await db()<{ direction: string | null }[]>`SELECT direction FROM scripts WHERE project_id = ${s.episode_id} ORDER BY version DESC LIMIT 1`;
+  await db()`UPDATE scripts SET direction = ${showDirection(style, sceneOfDirection(cur?.direction))} WHERE project_id = ${s.episode_id} AND custom AND (direction IS NULL OR direction LIKE ${LEGACY_SHOW_DIRECTION + "%"})`;
   const [job] = await db()<
     { id: string }[]
   >`INSERT INTO render_jobs (project_id) VALUES (${s.episode_id}) RETURNING id`;

@@ -152,8 +152,8 @@ test("scheduled episodes get a background bed: urgent for Koran Kinetik, 12 % (a
   resetRemoteAssets();
   assert.match(read("video/src/shared/Compositing.tsx"), /bgmFile\(urgent \|\| beats\.some\(\(b\) => b\.angry\)\)/);
   const srv = read("src/lib/scheduler-server.ts");
-  assert.match(srv, /\$\{showDirection\(r\.visual_style\)\}, true, now\(\)\)/, "new scheduled scripts");
-  assert.match(srv, /UPDATE scripts SET direction = \$\{showDirection\(style\)\} WHERE project_id = \$\{s\.episode_id\} AND custom AND \(direction IS NULL OR direction LIKE \$\{LEGACY_SHOW_DIRECTION \+ "%"\}\)/, "and older drafts at render time");
+  assert.match(srv, /\$\{showDirection\(r\.visual_style, best\.scene\)\}, true, now\(\)\)/, "new scheduled scripts (with their scene)");
+  assert.match(srv, /UPDATE scripts SET direction = \$\{showDirection\(style, sceneOfDirection\(cur\?\.direction\)\)\} WHERE project_id = \$\{s\.episode_id\} AND custom AND \(direction IS NULL OR direction LIKE \$\{LEGACY_SHOW_DIRECTION \+ "%"\}\)/, "and older drafts at render time");
   assert.equal(LEGACY_SHOW_DIRECTION, "CTA: FOLLOW @UCO.OCU");
 });
 

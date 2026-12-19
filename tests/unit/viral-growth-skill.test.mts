@@ -45,11 +45,11 @@ import { ROOT, pathTo } from "./importGraph.mts";
 
 const read = (f: string) => fs.readFileSync(path.join(ROOT, f), "utf8");
 
-// an 11-line Comedy Debate built to the skill: contrarian hook, held open loop, early silent thought, send-target CTA
+// a 13-line Comedy Debate built to the skill: contrarian hook, held open loop, early silent thought, send-target CTA
 type Line = ViralLine & { emotion: string; layout: string };
 const L = (speaker: string, text: string, extra: Partial<Line> = {}): Line => ({ speaker, text, emotion: "deadpan", layout: "standard", kinetic_text: null, beat: "escalation", ...extra });
 const good: Line[] = [
-  L("uco", "Antibiotik bikin flu lo makin lama, bukan makin cepet!", { emotion: "angry", kinetic_text: "ANTIBIOTIK BUKAN OBAT FLU", beat: "hook" }),
+  L("uco", "Antibiotik bikin flu lo makin lama, bukan cepet!", { emotion: "angry", kinetic_text: "ANTIBIOTIK BUKAN OBAT FLU", beat: "hook" }),
   L("ocu", "Hah, lo serius minum antibiotik buat flu?", { kinetic_text: "BUAT FLU?", beat: "counter" }),
   L("uco", "Serius dong, sisa resep tetangga gue minum tiga hari.", { kinetic_text: "SISA RESEP TETANGGA" }),
   L("ocu", "Bentar, bentar dulu!"),
@@ -57,6 +57,8 @@ const good: Line[] = [
   L("ocu", "Flu itu virus, antibiotik cuma bunuh bakteri, bukan virus.", { emotion: "explaining", overlay: "brain-badge", kinetic_text: "FLU ITU VIRUS", beat: "insight" }),
   L("uco", "Gila, terus tiga hari itu buat apa?", { kinetic_text: "BUAT APA?" }),
   L("ocu", "Bakteri baik mati, yang kebal malah tersisa.", { layout: "takeover", stat: "AMR | ANCAMAN KESEHATAN GLOBAL WHO" }),
+  L("uco", "Halah, separah apa sih emangnya?", { kinetic_text: "SEPARAH APA?" }),
+  L("ocu", "Sebungkus dua puluh ribu, bakteri kebalnya ikut seumur hidup.", { kinetic_text: "KEBAL SEUMUR HIDUP" }),
   L("uco", "Padahal gue udah kasih ke nyokap juga.", { thought_bubble: true, emotion: "thought", kinetic_text: "KASIH KE NYOKAP" }),
   L("ocu", "Flu lo sembuh sendiri, antibiotiknya cuma numpang lewat.", { kinetic_text: "CUMA NUMPANG LEWAT", beat: "button" }),
   L("ocu", "Kirim ke temen yang hobi antibiotik!", { emotion: "cta", kinetic_text: "FOLLOW @UCO.OCU", beat: "button" }),
@@ -116,20 +118,20 @@ test("Viral Readiness: the blueprint episode scores 100; generic CTAs, slow open
   assert.equal(ready.score, 100, viralLog(ready));
   assert.deepEqual(ready.hardProblems, []);
   assert.deepEqual([...VIRAL_CRITERIA], ["hook_stop_power", "open_loop_hold", "send_target_specificity", "zero_slow_outro", "visual_mute_readability"]);
-  assert.match(viralLog(ready), /^Viral readiness 100\/100: hook_stop_power pass; .*zero_slow_outro pass \(loops back to line 1\); visual_mute_readability pass \(91% of lines readable on mute\)$/);
+  assert.match(viralLog(ready), /^Viral readiness 100\/100: hook_stop_power pass; .*zero_slow_outro pass \(loops back to line 1\); visual_mute_readability pass \(92% of lines readable on mute\)$/);
   // the same script fits the existing Show Bible checks (QA gate and PR #76 retention)
   assert.deepEqual(qaProblems(good), []);
   assert.deepEqual(retentionProblems(good, { format: "comedy_debate" }), []);
   const r = (lines: Line[], brief: typeof BRIEF | null = BRIEF) => viralReadiness(lines, brief, { format: "comedy_debate" });
   const set = (i: number, patch: Partial<Line>) => good.map((l, k) => (k === i ? { ...l, ...patch } : l));
   // a generic like / comment / subscribe CTA
-  const generic = r(set(10, { text: "Jangan lupa like, comment, subscribe ya!" }));
+  const generic = r(set(12, { text: "Jangan lupa like, comment, subscribe ya!" }));
   assert.match(generic.hardProblems.join("; "), /viral zero_slow_outro: generic CTA \("Jangan lupa like"\)/i);
   assert.match(generic.hardProblems.join("; "), /viral send_target_specificity: the CTA doesn't send it to the target/);
   // a slow, long, meta opener
   const slow = r(set(0, { text: "Halo guys, di video ini kita bakal bahas antibiotik dan flu yang sering salah kaprah banget." }));
   const sp = slow.hardProblems.join("; ");
-  assert.match(sp, /line 1 is 16 words \(max 12\)/);
+  assert.match(sp, /line 1 is 16 words \(max 8\)/);
   assert.match(sp, /line 1 opens slow \("Halo"\)/);
   // a hook with no conflict, number or contrarian claim, and no on-screen hook
   const flat = r(set(0, { text: "Uco lagi minum teh hangat di teras rumah.", kinetic_text: null, prop_tag: "none" }));
@@ -145,7 +147,7 @@ test("Viral Readiness: the blueprint episode scores 100; generic CTAs, slow open
   assert.match(leak.hardProblems.join("; "), /line 4 resolves the open loop early \(the insight beat\)/);
   assert.match(r(set(2, { text: "Jawabannya simpel, flu itu virus." })).hardProblems.join("; "), /line 3 resolves the open loop early \("Jawabannya"\)/);
   // an outro longer than 3.5 s at the measured pace
-  const long = r(set(10, { text: "Kirim ke temen yang tiap flu langsung beli antibiotik di apotek!" }));
+  const long = r(set(12, { text: "Kirim ke temen yang tiap flu langsung beli antibiotik di apotek!" }));
   assert.match(long.hardProblems.join("; "), new RegExp(`the CTA is 11 words, about 5 s at ${SPOKEN_WORDS_PER_SECOND} words / s \\(max ${CTA_MAX_WORDS} words, ${CTA_MAX_SECONDS} s\\)`));
   // mute readability only lowers the score
   const bare = r(good.map((l, i) => (i === 0 ? l : { ...l, kinetic_text: null, layout: "standard", stat: null, overlay: null })));
@@ -154,12 +156,12 @@ test("Viral Readiness: the blueprint episode scores 100; generic CTAs, slow open
   assert.ok(weakCriteria(bare).includes("visual_mute_readability"));
   assert.deepEqual([...HARD_CRITERIA], ["hook_stop_power", "open_loop_hold", "send_target_specificity", "zero_slow_outro"]);
   // the Affiliate Debate keeps its basket CTA: no send-target or CTA-length failure
-  const aff = viralReadiness([...good.slice(0, 10), L("ocu", "Ketuk keranjang kuning di bawah, terus follow @uco.ocu sekarang juga!", { emotion: "cta", kinetic_text: "KERANJANG KUNING" })], null, { format: "affiliate" });
+  const aff = viralReadiness([...good.slice(0, 12), L("ocu", "Ketuk keranjang kuning di bawah, terus follow @uco.ocu sekarang juga!", { emotion: "cta", kinetic_text: "KERANJANG KUNING" })], null, { format: "affiliate" });
   assert.ok(!aff.hardProblems.some((p) => /send_target|CTA is/.test(p)), aff.hardProblems.join("; "));
 });
 
 test("the QA gate rewrites a viral failure exactly once with the critique, logs both passes, and audits the open loop", async () => {
-  const bad = { lines: [{ ...good[0], text: "Halo guys, di video ini kita bahas antibiotik dan flu yang sering salah kaprah." }, ...good.slice(1, 10), L("ocu", "Jangan lupa like, comment, subscribe ya!", { emotion: "cta", kinetic_text: "FOLLOW @UCO.OCU" })], brief: BRIEF };
+  const bad = { lines: [{ ...good[0], text: "Halo guys, di video ini kita bahas antibiotik dan flu yang sering salah kaprah." }, ...good.slice(1, 12), L("ocu", "Jangan lupa like, comment, subscribe ya!", { emotion: "cta", kinetic_text: "FOLLOW @UCO.OCU" })], brief: BRIEF };
   const fixed = { lines: good, brief: BRIEF };
   const critiques: string[][] = [];
   const audited: string[][] = [];
@@ -197,13 +199,13 @@ test("the Show Bible carries the viral blueprint for Comedy Debate / Koran Kinet
   assert.match(p, /DILARANG CTA generik \("jangan lupa like, comment, subscribe"\)/);
   for (const e of AROUSAL_EMOTIONS) assert.ok(p.includes(e), e);
   // PR #76 and earlier rules stay: lengths, callouts, rhythm, thoughts, explaining beats, never "Co"
-  assert.match(p, /10-12 baris termasuk outro CTA/);
+  assert.match(p, /12-14 baris termasuk outro CTA/);
   assert.match(p, /MAKSIMAL 4 kata, lebih dari itu = gagal/);
   assert.match(p, /DILARANG 3 baris berturut-turut/);
   assert.match(p, /MAKSIMAL 2 baris penjelasan \/ info berturut-turut/);
   assert.match(p, /JANGAN PERNAH disingkat "Co"/);
   assert.match(p, /tidak ada yang menjawab atau bereaksi dengan suara terhadap baris thought/);
-  assert.match(showBiblePrompt({ format: "koran_kinetik", label: "Koran Kinetik", brief: "b", seed: TOPIC, bankProps: "", viral: "specific_number_stake" }), /12-14 baris.*[\s\S]*VIRAL BLUEPRINT/);
+  assert.match(showBiblePrompt({ format: "koran_kinetik", label: "Koran Kinetik", brief: "b", seed: TOPIC, bankProps: "", viral: "specific_number_stake" }), /13-15 baris.*[\s\S]*VIRAL BLUEPRINT/);
   assert.doesNotMatch(showBiblePrompt({ format: "affiliate", label: "Affiliate Debate", brief: "b", seed: TOPIC, bankProps: "", viral: "myth_reversal" }), /VIRAL BLUEPRINT/);
   assert.doesNotMatch(showBiblePrompt({ format: "comedy_debate", label: "Comedy Debate", brief: "b", seed: TOPIC, bankProps: "" }), /VIRAL BLUEPRINT/);
   assert.doesNotMatch(viralPromptBlock("contrarian_open"), /—/);
@@ -364,17 +366,17 @@ test("the Pattern Analyst compares hook archetype, send target and Share %, with
   assert.match(prompt, /Share % is shares \(DM sends\) per 100 views: 1% is strong, 2% is viral/);
   assert.match(prompt, /which hook archetypes, emotions and send targets go with a high Share %/);
   assert.ok(prompt.includes(SHOW_BIBLE_GUARDRAIL), "the Show Bible hard rules ride along");
-  assert.match(prompt, /10 to 16 lines/, "PR #76 line bounds");
+  assert.match(prompt, /12 to 15 lines/, "PR #81 line bounds");
   assert.match(prompt, /Never shorten either name \(no "Cu", "Co"/, "the Cu / Co ban");
   assert.match(prompt, /Only patterns the data supports\. Category: topic, script, pacing, voice or visual\.\n\n/);
   assert.equal(LESSON_CAP, 12);
-  assert.equal(showBibleViolation("Use 18 lines to explain the share data."), "line count outside 10-16");
+  assert.equal(showBibleViolation("Use 18 lines to explain the share data."), "line count outside 12-15");
   assert.equal(showBibleViolation("Let Uco call Ocu Cu in the hook."), "shortens Uco / Ocu");
   assert.equal(showBibleViolation("Open with a contrarian claim and a send-target CTA."), null);
   const server = read("src/lib/insights/server.ts");
   assert.match(server, /max\(CASE WHEN em\.views > 0 AND \(em\.platform <> 'youtube' OR em\.avg_view_pct IS NOT NULL\) THEN em\.shares::numeric \* 100 \/ em\.views END\) AS share_pct/, "the SQL mirrors sharePct");
   assert.match(server, /p\.platform_captions->'viral'->>'hookArchetype' AS hook_archetype/);
-  assert.match(server, /const bad = showBibleViolation\(r\.rule\);/);
+  assert.match(server, /const bad = metricsRuleProblem\(r\.rule, support, owner\);/);
 });
 
 // ------------------------------------------------------------------ the skill file mirrors the code
@@ -426,8 +428,9 @@ test("the diff adds no Anthropic call or import, no migration and no new secret"
   const ai = added.filter((l) => /@anthropic-ai|api\.anthropic\.com|ANTHROPIC_API_KEY|claude-(opus|sonnet|haiku|fable)|from ["'][^"']*agents\//i.test(l));
   assert.deepEqual(ai, [], "no Anthropic in the added code");
   // no new environment variable or secret: every name the added lines read is one the base already reads, or one of
-  // the non-secret on / off switches asked for (the Affiliate flag, R2 strict mode)
-  const FLAGS = new Set(["NEXT_PUBLIC_ENABLE_AFFILIATE", "ENABLE_AFFILIATE", "R2_STRICT_MODE"]);
+  // the non-secret on / off switches asked for (the Affiliate flag, R2 strict mode) and the optional YouTube default
+  // category override (PR #81: a plain number, never a secret; unset means "23")
+  const FLAGS = new Set(["NEXT_PUBLIC_ENABLE_AFFILIATE", "ENABLE_AFFILIATE", "R2_STRICT_MODE", "YOUTUBE_DEFAULT_CATEGORY_ID"]);
   const ENV_REF = /(?:process\.env|secrets)\.([A-Z][A-Z0-9_]*)/g;
   const known = new Set([...git(["grep", "-h", "-o", "-E", "(process\\.env|secrets)\\.[A-Z][A-Z0-9_]*", base!, "--", "src", "scripts", "video", ".github"]).stdout.matchAll(ENV_REF)].map((m) => m[1]));
   const fresh = added.flatMap((l) => [...l.matchAll(ENV_REF)].map((m) => m[1])).filter((n) => !known.has(n) && !FLAGS.has(n));

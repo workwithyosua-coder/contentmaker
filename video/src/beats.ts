@@ -57,6 +57,8 @@ export type Beat = {
   listenerPose: Emotion | null;
   /** 2–4 word floating kinetic text on emphasis beats (hook, insight, button, close-ups) and the CTA; else null */
   kinetic: string | null;
+  /** beat 1's ≤ 4-word callout: on screen from frame 0, no slam-in, so a muted viewer reads the conflict at once */
+  hookAnchor?: boolean;
   /** sound effects the script asks for at the start of this beat (public/sfx names) */
   sfx: string[];
   sceneImageUrl: string | null;
@@ -227,16 +229,6 @@ function directLines(lines: EpisodeLine[], exact = false): { emotion: Emotion; c
     prevShot = cameraShot;
     return { emotion, cameraShot };
   });
-}
-
-function defaultProp(l: EpisodeLine): PropTag {
-  const v = `${l.visual ?? ""} ${l.text} ${l.subtitle} ${l.on_screen_text ?? ""}`;
-  if (/kopi|coffee|matcha|latte|es batu|ice|kafe|cafe/i.test(v)) return "iced-coffee";
-  if (/checkout|keranjang|cart|\bapp\b|aplikasi|promo|diskon|flash ?sale|12\.12|11\.11/i.test(v)) return "checkout-phone";
-  if (/gaji|gajian|payday|salary|slip/i.test(v)) return "payday-slips";
-  if (/struk|receipt|biaya|fee|admin|bunga|interest|denda/i.test(v)) return "receipt-magnifier";
-  if (/cash|tunai|paylater|cicil|kredit|bnpl/i.test(v)) return "cash-vs-paylater";
-  return "none";
 }
 
 // ------------------------------------------------------------------ visual stage: props, explainer cards, kinetic text
@@ -467,6 +459,8 @@ export function timeSubtitle(text: string | null, envelope: number[], durationIn
 }
 
 export const KICKER_MAX_WORDS = 2;
+/** The frame-1 hook callout: at most 4 words. */
+export const HOOK_ANCHOR_WORDS = 4;
 export const HEADLINE_MAX_WORDS = 5;
 const STAMP_MAX_WORDS = 3;
 
@@ -519,6 +513,16 @@ function fallbackCue(l: Pick<EpisodeLine, "beat" | "text" | "on_screen_text" | "
 /** English subtitle for a line: the [EN] translation, never the Indonesian text (blank or identical → null). */
 /** The handle as written on screen: "uco dot ocu" / "uco titik ocu" in a subtitle reads "@uco.ocu". */
 export const subtitleHandle = (s: string) => s.replace(/(?:\b(?:akun|account)\s+)?@?\buco\s*(?:\.|\s(?:titik|dot)\s)\s*ocu\b/gi, "@uco.ocu");
+
+/**
+ * The on-screen subtitle: the Indonesian line itself by default (bold kinetic captions for muted Indonesian viewers,
+ * the handle written "@uco.ocu"), or its English translation when the direction asks ("Subtitles: English").
+ */
+export function subtitleOf(l: Pick<EpisodeLine, "subtitle" | "text">, lang: "id" | "en" = "id"): string | null {
+  if (lang === "en") return englishOf(l);
+  const id = subtitleHandle(String(l.text ?? "").replace(/\s+/g, " ").trim());
+  return id || null;
+}
 
 function englishOf(l: Pick<EpisodeLine, "subtitle" | "text">) {
   const en = l.subtitle == null ? undefined : subtitleHandle(l.subtitle.replace(/\s+/g, " ").trim());
@@ -575,6 +579,7 @@ export function buildBeats(lines: EpisodeLine[], direction?: RenderDirection | n
   const { starts, end } = timeline(lines, direction);
   const exact = Boolean(direction?.exact);
   const directed = directLines(lines, exact);
+  const subLang = direction?.subtitles === "en" ? "en" : "id";
   const beats: Beat[] = lines.map((l, i) => ({
     id: `b${i + 1}`,
     line: i,
@@ -588,7 +593,9 @@ export function buildBeats(lines: EpisodeLine[], direction?: RenderDirection | n
     cameraShot: directed[i].cameraShot,
     emotion: directed[i].emotion,
     // exact (manual) scripts: a coded prop only when the line names one; no keyword-guessed props
-    propTag: oneOf(PROP_TAGS, l.prop_tag) ?? (exact ? "none" : defaultProp(l)),
+    // a beat with no prop (none or omitted) shows none: the old keyword-guessed placeholder graphics (cash vs
+    // paylater chart, checkout phone, …) are gone, they often carried the wrong labels
+    propTag: oneOf(PROP_TAGS, l.prop_tag) ?? "none",
     ...stageFor(l, directed[i], exact),
     listenerPose: listenerPoseFor(l as never, directed[i]),
     sceneImageUrl: /^https:\/\//.test(l.scene_image_url ?? "") ? l.scene_image_url! : null,
@@ -612,7 +619,7 @@ export function buildBeats(lines: EpisodeLine[], direction?: RenderDirection | n
     const speech = speechBounds(env, b.durationInFrames);
     b.speechStart = speech.start;
     b.speechEnd = speech.end;
-    b.subtitleChunks = timeSubtitle(englishOf(l), env, b.durationInFrames, speech);
+    b.subtitleChunks = timeSubtitle(subtitleOf(l, subLang), env, b.durationInFrames, speech);
     b.propEntry = propEntryFrame(l.text, b.propImage ? (pngPropByName(b.propImage)?.rx ?? null) : null, env, b.durationInFrames, { ...speech, hook: i === 0 });
     // urgent: an angry / furious delivery shakes as the voice starts
     b.angry = (/^(angry|furious)$/.test(String(l.expression ?? "")) || b.emotion === "angry") && !b.thought;
@@ -622,6 +629,16 @@ export function buildBeats(lines: EpisodeLine[], direction?: RenderDirection | n
     b.impactFrame = b.angry || slam ? speech.start : null;
     b.urgent = b.impactFrame !== null;
   });
+  // Frame-1 visual anchor: the hook beat always carries a crisp ≤ 4-word callout from frame 0 (its own, else the
+  // cue's headline, else the line's first words), unless it's an exact script that asked for nothing
+  const hook = beats[0];
+  if (hook && hook.line === 0 && !hook.thought) {
+    if (!hook.kinetic && !exact) hook.kinetic = cleanCallout(hook.importantMessage.headline, HOOK_ANCHOR_WORDS) ?? cleanCallout(lines[0].text, HOOK_ANCHOR_WORDS);
+    if (hook.kinetic) {
+      hook.kinetic = cleanCallout(hook.kinetic, HOOK_ANCHOR_WORDS);
+      hook.hookAnchor = true;
+    }
+  }
   const outro = outroMode(lines, direction);
   const last = beats[beats.length - 1];
   if (outro === "none") {
