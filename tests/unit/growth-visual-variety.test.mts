@@ -95,6 +95,50 @@ test("scene backdrop: public/scenes via the asset manifest, graceful fallback to
   assert.doesNotMatch(produce.slice(0, produce.indexOf("- uses: actions/setup-node")), /sparse-checkout/);
 });
 
+/** A baseline JPEG's or progressive JPEG's pixel size, from its SOF marker. */
+function jpegSize(buf: Buffer): { w: number; h: number; progressive: boolean } | null {
+  for (let i = 2; i + 9 < buf.length; ) {
+    if (buf[i] !== 0xff) return null;
+    const m = buf[i + 1];
+    const len = buf.readUInt16BE(i + 2);
+    if (m === 0xc0 || m === 0xc2) return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7), progressive: m === 0xc2 };
+    i += 2 + len;
+  }
+  return null;
+}
+
+test("the 8 committed backdrops: 1188x2112 progressive JPEGs (1080p-sharp through the 1.10 drift), under 3 MB together", () => {
+  const dir = path.join(ROOT, "public/scenes");
+  const files = fs.readdirSync(dir).sort();
+  assert.deepEqual(files, SCENES.map((s) => `${s}.jpg`).sort(), "one .jpg per scene slug");
+  let total = 0;
+  for (const f of files) {
+    const buf = fs.readFileSync(path.join(dir, f));
+    total += buf.length;
+    assert.deepEqual(jpegSize(buf), { w: 1188, h: 2112, progressive: true }, f);
+    assert.ok(1188 >= 1080 * SCENE_SCALE[1], "the widest crop still has a source pixel per output pixel");
+  }
+  assert.ok(total < 3_000_000, `${(total / 1e6).toFixed(2)} MB`);
+  const manifest = JSON.parse(read("video/src/assets/assetManifest.json")) as { scenes: string[] };
+  assert.deepEqual(manifest.scenes, files, "the manifest lists them");
+  for (const s of SCENES) assert.equal(sceneFileIn(manifest.scenes, s), `scenes/${s}.jpg`, s);
+});
+
+test("the cast's bottom edge fades out (no hard cut-off line over a backdrop); no fallback chart when a beat has no prop", () => {
+  const cue = read("video/src/cast/CueShared.tsx");
+  assert.match(cue, /export const CAST_FADE_PX = 42;/);
+  assert.match(cue, /linear-gradient\(to bottom, #000 0, #000 calc\(100% - \$\{px\}px\), transparent 100%\)/, "only the last 42 px fade: head, eyes and mouths untouched");
+  assert.match(cue, /maskImage: mask,\s*WebkitMaskImage: mask,/);
+  assert.match(read("video/src/shared/Director.tsx"), /<CastFigure cx=\{p\.cx\} top=\{p\.top\} s=\{p\.s\} fadeBottom=\{CAST_FADE_PX\}/, "the main cast fades; the framed cameo keeps its edge");
+  // a line about paylater / promo / gaji with no prop named used to get a keyword-guessed coded graphic
+  const words = ["Cicilan paylater tiga ratus ribu kali enam bulan.", "Promo diskon checkout tengah malam!", "Gaji UMR habis buat kopi."];
+  const beats = buildBeats(words.map((text, i) => line({ speaker: i % 2 ? "ocu" : "uco", text }, i)));
+  assert.deepEqual(beats.filter((b) => b.line !== null).map((b) => b.propTag), ["none", "none", "none"]);
+  const [explicit] = buildBeats([line({ speaker: "uco", text: "Cicilan paylater!", prop_tag: "cash-vs-paylater" })]);
+  assert.equal(explicit.propTag, "cash-vs-paylater", "a prop the script names still shows");
+  assert.doesNotMatch(read("video/src/beats.ts"), /function defaultProp/);
+});
+
 // ------------------------------------------------------------------ 3. subtitles, the frame-1 hook, #shorts titles
 const line = (o: Partial<EpisodeLine> & Pick<EpisodeLine, "speaker" | "text">, i = 0): EpisodeLine =>
   ({ index: i, beat: "escalation", subtitle: "", expression: "neutral", hasAudio: true, audio: null, frames: 90, envelope: [], ...o }) as EpisodeLine;

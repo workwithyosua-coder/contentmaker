@@ -3,7 +3,7 @@ import { AbsoluteFill, Easing, interpolate } from "remotion";
 import type { Beat } from "../beats";
 import { CastPuppet, SpeedLines } from "../cast/CastPuppet";
 import { OCU_FINGERTIP } from "../cast/CastSvg";
-import { CastFigure, HEAVY } from "../cast/CueShared";
+import { CAST_FADE_PX, CastFigure, HEAVY } from "../cast/CueShared";
 import type { EpisodeLine } from "../types";
 import { UcoOcuWordmark, WORDMARK_ASPECT } from "../brand/UcoOcuWordmark";
 import { PropStage, propLabel, type Box } from "./PropStage";
@@ -249,7 +249,7 @@ export function DirectorStage({
       {beat.thought && <AbsoluteFill style={{ backgroundColor: "rgba(20,22,25,0.55)" }} />}
       {placed.map((p) => (
         <React.Fragment key={p.who}>
-          <CastFigure cx={p.cx} top={p.top} s={p.s} dim={p.on || cta ? 0 : beat.thought ? 0.6 : Math.max(skin.dimListener, LISTENER_DIM)} transform={cta && p.who === "ocu" && !reduced ? tapNudge(frame, tap) : figureTransform(p)}>
+          <CastFigure cx={p.cx} top={p.top} s={p.s} fadeBottom={CAST_FADE_PX} dim={p.on || cta ? 0 : beat.thought ? 0.6 : Math.max(skin.dimListener, LISTENER_DIM)} transform={cta && p.who === "ocu" && !reduced ? tapNudge(frame, tap) : figureTransform(p)}>
             <CastPuppet
               who={p.who}
               emotion={emotionOf(p.who)}

@@ -231,16 +231,6 @@ function directLines(lines: EpisodeLine[], exact = false): { emotion: Emotion; c
   });
 }
 
-function defaultProp(l: EpisodeLine): PropTag {
-  const v = `${l.visual ?? ""} ${l.text} ${l.subtitle} ${l.on_screen_text ?? ""}`;
-  if (/kopi|coffee|matcha|latte|es batu|ice|kafe|cafe/i.test(v)) return "iced-coffee";
-  if (/checkout|keranjang|cart|\bapp\b|aplikasi|promo|diskon|flash ?sale|12\.12|11\.11/i.test(v)) return "checkout-phone";
-  if (/gaji|gajian|payday|salary|slip/i.test(v)) return "payday-slips";
-  if (/struk|receipt|biaya|fee|admin|bunga|interest|denda/i.test(v)) return "receipt-magnifier";
-  if (/cash|tunai|paylater|cicil|kredit|bnpl/i.test(v)) return "cash-vs-paylater";
-  return "none";
-}
-
 // ------------------------------------------------------------------ visual stage: props, explainer cards, kinetic text
 type PropLine = Pick<ManifestLine, "text" | "subtitle" | "visual" | "on_screen_text" | "prop_tag">;
 const propText = (l: PropLine) => `${l.visual ?? ""} ${l.text} ${l.subtitle ?? ""} ${l.on_screen_text ?? ""}`;
@@ -603,7 +593,9 @@ export function buildBeats(lines: EpisodeLine[], direction?: RenderDirection | n
     cameraShot: directed[i].cameraShot,
     emotion: directed[i].emotion,
     // exact (manual) scripts: a coded prop only when the line names one; no keyword-guessed props
-    propTag: oneOf(PROP_TAGS, l.prop_tag) ?? (exact ? "none" : defaultProp(l)),
+    // a beat with no prop (none or omitted) shows none: the old keyword-guessed placeholder graphics (cash vs
+    // paylater chart, checkout phone, …) are gone, they often carried the wrong labels
+    propTag: oneOf(PROP_TAGS, l.prop_tag) ?? "none",
     ...stageFor(l, directed[i], exact),
     listenerPose: listenerPoseFor(l as never, directed[i]),
     sceneImageUrl: /^https:\/\//.test(l.scene_image_url ?? "") ? l.scene_image_url! : null,
