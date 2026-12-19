@@ -22,6 +22,7 @@ import { analystPrompt } from "../../src/lib/insights/analyst.ts";
 import { HOOK_MAX_WORDS } from "../../src/lib/viralGrowthSkill.ts";
 import { PILLAR_IDS, RECENT_LOOKBACK, TOPIC_BANK, bankTopics, recentSubjects, sameSubject, subjectKeys, topicPrompt, topicProblems } from "../../src/lib/topics.ts";
 import { ttsText } from "../../src/lib/voice/phonetic.ts";
+import { YT_CATEGORY, uploadMetaLine, youtubeCategoryFor, youtubeUpload, youtubeUploadBody } from "../../src/lib/publish/youtubeUpload.ts";
 import type { EpisodeLine } from "../../video/src/types.ts";
 import { ROOT } from "./importGraph.mts";
 
@@ -41,7 +42,10 @@ test("scene: the 8-slug enum in the schema, parsed tolerantly, with the determin
   const want = { career: "kantor", consumer: "minimarket", health: "klinik", environment: "jalanan", tech: "kos_ruang_tamu", society: "kos_ruang_tamu", economy: "meja_keuangan", civic: "redaksi_koran" };
   assert.deepEqual(PILLAR_SCENE, want);
   for (const p of PILLAR_IDS) assert.equal(sceneFor({ scene: "rooftop", pillar: p }), want[p], p);
-  // no pillar (a typed seed): the topic's words, food / hangout habits first
+  // food / everyday hangout habits: the warkop, whatever the pillar
+  assert.equal(sceneFor({ pillar: "economy", topic: "Ngopi di warkop tiap hari: boros atau investasi sosial?" }), "warkop");
+  assert.equal(sceneFor({ pillar: "economy", topic: "Gaji UMR habis buat cicilan" }), "meja_keuangan");
+  // no pillar (a typed seed): the topic's words
   assert.equal(sceneFor({ topic: "Ngopi tiap pagi di warung: hemat atau boros?" }), "warkop");
   assert.equal(sceneFor({ topic: "Promo diskon belanja bulanan" }), "minimarket");
   assert.equal(sceneFor({ topic: "Sesuatu yang sama sekali lain" }), "redaksi_koran");
@@ -147,6 +151,45 @@ test("#shorts never reaches a YouTube title: stripped in generation, hand edits 
   const adapters = read("src/lib/publish/adapters.ts");
   assert.match(adapters, /meta: \{ title: shortsTitle\(p\.caption\.title\),/, "the upload's own fallback no longer adds #Shorts");
   assert.doesNotMatch(adapters, /"Uco & Ocu #Shorts"/);
+});
+
+test("YouTube Data API v3 upload: Indonesian title + audio language, category by format, never made for kids, logged", async () => {
+  assert.equal(youtubeCategoryFor("comedy_debate", null), "23");
+  assert.equal(youtubeCategoryFor("affiliate", null), "23", "Affiliate Debate");
+  assert.equal(youtubeCategoryFor("Comedy Debate", null), "23");
+  assert.equal(youtubeCategoryFor("koran_kinetik", null), "27");
+  assert.equal(youtubeCategoryFor("Koran Kinetik", null), "27");
+  assert.equal(youtubeCategoryFor(null, null), "23", "a hand-made episode (no format): Comedy");
+  assert.equal(youtubeCategoryFor("something_else", "24"), "24", "YOUTUBE_DEFAULT_CATEGORY_ID overrides the default");
+  assert.equal(youtubeCategoryFor("koran_kinetik", "24"), "27", "but never a known format's category");
+  assert.equal(youtubeCategoryFor(undefined, "abc"), "23", "a malformed override is ignored");
+  assert.deepEqual(YT_CATEGORY, { comedy: "23", education: "27" });
+  // the exact body the resumable session is opened with
+  const sent: Record<string, unknown>[] = [];
+  const fetchImpl = async (_url: string, init?: RequestInit) => {
+    sent.push(JSON.parse(String(init?.body)));
+    return new Response("{}", { status: 200, headers: { location: "https://up/s" } });
+  };
+  const meta = { title: "Antibiotik buat flu?", description: "desc #Shorts", tags: ["uco"], privacy: "public", categoryId: youtubeCategoryFor("koran_kinetik", null) };
+  const r = await youtubeUpload({ token: "t", bytes: new Uint8Array([1, 2, 3]), meta, step: {}, fetchImpl, sleep: async () => {} });
+  const body = sent[0] as { snippet: Record<string, unknown>; status: Record<string, unknown> };
+  assert.equal(body.snippet.defaultAudioLanguage, "id");
+  assert.equal(body.snippet.defaultLanguage, "id");
+  assert.equal(body.snippet.categoryId, "27");
+  assert.equal(body.status.selfDeclaredMadeForKids, false);
+  assert.equal(body.status.privacyStatus, "public");
+  assert.equal(body.snippet.title, "Antibiotik buat flu?");
+  assert.deepEqual(youtubeUploadBody({ ...meta, categoryId: undefined }).snippet.categoryId, "23");
+  // the publish log: the exact values sent, kept on the publication's step
+  const line = "YouTube upload metadata: categoryId=27, defaultAudioLanguage=id, defaultLanguage=id, selfDeclaredMadeForKids=false";
+  assert.equal(uploadMetaLine(youtubeUploadBody(meta)), line);
+  assert.equal(r.status, "uploading");
+  assert.equal(r.step.meta, line);
+  // the adapter (autonomous and manual publishing share it) looks the format up for every YouTube upload
+  const adapters = read("src/lib/publish/adapters.ts");
+  assert.match(adapters, /SELECT format FROM episode_queue WHERE episode_id = \$\{p\.project_id\} LIMIT 1/);
+  assert.match(adapters, /categoryId: youtubeCategoryFor\(slot\?\.format\)/);
+  assert.match(read("src/lib/publish/engine.ts"), /RETURNING e\.id, e\.platform, e\.social_account_id, e\.caption, e\.settings, e\.step, e\.attempts, e\.project_id/);
 });
 
 test("outro: one consistently written handle on screen, spoken naturally as \"Uco dan Ocu\"", () => {

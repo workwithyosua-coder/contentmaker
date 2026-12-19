@@ -55,15 +55,20 @@ const SCENE_WORDS: [SceneId, RegExp][] = [
   ["redaksi_koran", /\b(kebijakan|uu|undang|pemerintah|dpr|pemilu|layanan publik|aturan|hak|investigasi)\b/i],
 ];
 
+/** Food and everyday hangout habits: the warkop whatever the pillar (there is no food pillar). */
+const FOOD_HANGOUT = /\b(kopi|ngopi|kopisusu|warkop|warung|nongkrong|gorengan|jajan|kuliner|boba|indomie)\b/i;
+
 /**
- * The episode's scene: Gemini's own pick when it's one of the 8, else the pillar's scene, else the first scene the
- * topic's words point to, else the newsroom (Koran Kinetik's home). Deterministic.
+ * The episode's scene: Gemini's own pick when it's one of the 8, else the warkop for a food / hangout-habit topic,
+ * else the pillar's scene, else the first scene the topic's words point to, else the newsroom (Koran Kinetik's home).
+ * Deterministic.
  */
 export function sceneFor(p: { scene?: unknown; pillar?: PillarId | null; topic?: string | null }): SceneId {
   const own = asScene(p.scene);
   if (own) return own;
-  if (p.pillar && PILLAR_SCENE[p.pillar]) return PILLAR_SCENE[p.pillar];
   const t = p.topic ?? "";
+  if (FOOD_HANGOUT.test(t)) return "warkop";
+  if (p.pillar && PILLAR_SCENE[p.pillar]) return PILLAR_SCENE[p.pillar];
   return SCENE_WORDS.find(([, rx]) => rx.test(t))?.[0] ?? "redaksi_koran";
 }
 

@@ -128,7 +128,8 @@ test("YouTube upload: session saved first, a retry asks it before uploading, a f
   };
   // 1. open the session (with one dropped connection): nothing uploaded yet, the session URL saved
   const s1 = await youtubeUpload({ token: "t", bytes: BYTES, meta: META, step: {}, sleep: noSleep, fetchImpl: net([() => Promise.reject(fetchFailed("ECONNRESET")), () => json(200, {}, { location: "https://up/session1" })]) });
-  assert.deepEqual(s1, { status: "uploading", step: { uploadUrl: "https://up/session1" }, retryInSec: 1 });
+  const metaLine = "YouTube upload metadata: categoryId=23, defaultAudioLanguage=id, defaultLanguage=id, selfDeclaredMadeForKids=false";
+  assert.deepEqual(s1, { status: "uploading", step: { uploadUrl: "https://up/session1", meta: metaLine }, retryInSec: 1, note: metaLine });
   // 2. upload: the session isn't complete yet, the PUT drops once and then lands
   calls.length = 0;
   const s2 = await youtubeUpload({ token: "t", bytes: BYTES, meta: META, step: s1.step, sleep: noSleep, fetchImpl: net([() => new Response(null, { status: 308 }), () => Promise.reject(fetchFailed("ECONNRESET")), () => json(200, { id: "vid123", status: { privacyStatus: "public" } })]) });

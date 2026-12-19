@@ -2,7 +2,7 @@ import "server-only";
 import { decrypt } from "../crypto";
 import { db } from "../db";
 import { GRAPH_VERSION, graph, graphPost, isMetaRateLimit } from "../platforms/meta";
-import { youtubeUpload, type UploadStep } from "./youtubeUpload";
+import { youtubeCategoryFor, youtubeUpload, type UploadStep } from "./youtubeUpload";
 import { getObject, signedUrl } from "../storage";
 import { PRESIGN } from "../r2";
 import { accessTokenFor as youtubeToken } from "../sync/youtube";
@@ -30,6 +30,8 @@ export type PublicationRow = {
   step: Record<string, unknown>;
   attempts: number;
   video: { storage_path: string; size_bytes: number | null };
+  /** the episode (content_projects.id) */
+  project_id?: string;
 };
 
 export type Advance =
@@ -55,11 +57,13 @@ async function youtube(p: PublicationRow): Promise<Advance> {
   // resumable session saved first, network errors retried 3 times, a finished upload never repeated (youtubeUpload.ts)
   const token = await youtubeToken(p.social_account_id);
   const bytes = await videoBytes(p.video.storage_path);
+  // the category follows the episode's format (a scheduled slot's; a hand-made episode has none: the default)
+  const [slot] = p.project_id ? await db()<{ format: string }[]>`SELECT format FROM episode_queue WHERE episode_id = ${p.project_id} LIMIT 1` : [];
   return youtubeUpload({
     token,
     bytes: new Uint8Array(bytes),
     step: p.step as UploadStep,
-    meta: { title: shortsTitle(p.caption.title), description: p.caption.text, tags: p.caption.tags ?? [], privacy: p.settings.privacy ?? "public" },
+    meta: { title: shortsTitle(p.caption.title), description: p.caption.text, tags: p.caption.tags ?? [], privacy: p.settings.privacy ?? "public", categoryId: youtubeCategoryFor(slot?.format) },
   });
 }
 

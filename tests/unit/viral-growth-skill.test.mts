@@ -428,8 +428,9 @@ test("the diff adds no Anthropic call or import, no migration and no new secret"
   const ai = added.filter((l) => /@anthropic-ai|api\.anthropic\.com|ANTHROPIC_API_KEY|claude-(opus|sonnet|haiku|fable)|from ["'][^"']*agents\//i.test(l));
   assert.deepEqual(ai, [], "no Anthropic in the added code");
   // no new environment variable or secret: every name the added lines read is one the base already reads, or one of
-  // the non-secret on / off switches asked for (the Affiliate flag, R2 strict mode)
-  const FLAGS = new Set(["NEXT_PUBLIC_ENABLE_AFFILIATE", "ENABLE_AFFILIATE", "R2_STRICT_MODE"]);
+  // the non-secret on / off switches asked for (the Affiliate flag, R2 strict mode) and the optional YouTube default
+  // category override (PR #81: a plain number, never a secret; unset means "23")
+  const FLAGS = new Set(["NEXT_PUBLIC_ENABLE_AFFILIATE", "ENABLE_AFFILIATE", "R2_STRICT_MODE", "YOUTUBE_DEFAULT_CATEGORY_ID"]);
   const ENV_REF = /(?:process\.env|secrets)\.([A-Z][A-Z0-9_]*)/g;
   const known = new Set([...git(["grep", "-h", "-o", "-E", "(process\\.env|secrets)\\.[A-Z][A-Z0-9_]*", base!, "--", "src", "scripts", "video", ".github"]).stdout.matchAll(ENV_REF)].map((m) => m[1]));
   const fresh = added.flatMap((l) => [...l.matchAll(ENV_REF)].map((m) => m[1])).filter((n) => !known.has(n) && !FLAGS.has(n));

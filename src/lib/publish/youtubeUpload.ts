@@ -7,7 +7,7 @@
 // Network errors are retried up to 3 times with backoff, and reported with their real cause (`ECONNRESET`, …)
 // instead of a bare "fetch failed".
 
-export type UploadStep = { uploadUrl?: string; videoId?: string; note?: string };
+export type UploadStep = { uploadUrl?: string; videoId?: string; note?: string; /** the publish log line of the metadata sent (uploadMetaLine) */ meta?: string };
 export type UploadAdvance =
   | { status: "uploading"; step: UploadStep; retryInSec: number; note?: string }
   | { status: "published"; step: UploadStep; externalId: string; externalUrl: string }
@@ -53,8 +53,40 @@ export async function fetchRetry(url: string, init: RequestInit, o: { tries?: nu
   throw last;
 }
 
-export type UploadMeta = { title: string; description: string; tags: string[]; privacy: string };
+export type UploadMeta = { title: string; description: string; tags: string[]; privacy: string; categoryId?: string };
 const UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status";
+
+/** YouTube video categories: Comedy for the debate formats, Education for the explainer. */
+export const YT_CATEGORY = { comedy: "23", education: "27" } as const;
+const CATEGORY_BY_FORMAT: Record<string, string> = { comedy_debate: YT_CATEGORY.comedy, affiliate: YT_CATEGORY.comedy, affiliate_debate: YT_CATEGORY.comedy, koran_kinetik: YT_CATEGORY.education };
+
+/**
+ * The upload's categoryId, by episode format: "23" (Comedy) for Comedy Debate / Affiliate Debate, "27" (Education) for
+ * Koran Kinetik. An unknown or missing format (a hand-made episode) gets YOUTUBE_DEFAULT_CATEGORY_ID when that is a
+ * plain category number, else "23".
+ */
+export function youtubeCategoryFor(format: string | null | undefined, fallback: string | null | undefined = process.env.YOUTUBE_DEFAULT_CATEGORY_ID): string {
+  const key = String(format ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (CATEGORY_BY_FORMAT[key]) return CATEGORY_BY_FORMAT[key];
+  const env = String(fallback ?? "").trim();
+  return /^\d{1,3}$/.test(env) ? env : YT_CATEGORY.comedy;
+}
+
+/**
+ * The resumable upload's metadata (snippet + status). Always Indonesian (title language and audio language, so the
+ * Shorts feed routes it to Indonesian viewers) and never self-declared made for kids (the 2D cast is not a kids' show).
+ */
+export function youtubeUploadBody(meta: UploadMeta) {
+  return {
+    snippet: { title: meta.title, description: meta.description, tags: meta.tags, categoryId: meta.categoryId ?? YT_CATEGORY.comedy, defaultLanguage: "id", defaultAudioLanguage: "id" },
+    status: { privacyStatus: meta.privacy, selfDeclaredMadeForKids: false },
+  };
+}
+
+/** One publish-log line with the exact routing fields sent. */
+export function uploadMetaLine(body: ReturnType<typeof youtubeUploadBody>): string {
+  return `YouTube upload metadata: categoryId=${body.snippet.categoryId}, defaultAudioLanguage=${body.snippet.defaultAudioLanguage}, defaultLanguage=${body.snippet.defaultLanguage}, selfDeclaredMadeForKids=${body.status.selfDeclaredMadeForKids}`;
+}
 
 /** One step of the upload (see the top). Never throws: every failure is a `failed` with the real reason. */
 export async function youtubeUpload(p: { token: string; bytes: Uint8Array; meta: UploadMeta; step: UploadStep; fetchImpl?: Fetch; sleep?: (ms: number) => Promise<void> }): Promise<UploadAdvance> {
@@ -71,24 +103,24 @@ export async function youtubeUpload(p: { token: string; bytes: Uint8Array; meta:
     if (r.status === 308) return "incomplete";
     return "gone";
   };
+  const body = youtubeUploadBody(p.meta);
+  const metaLine = uploadMetaLine(body);
   try {
     if (!p.step.uploadUrl) {
+      console.log(`[publish] ${metaLine}`);
       const start = await fetchRetry(
         UPLOAD,
         {
           method: "POST",
           headers: { ...auth, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": String(p.bytes.byteLength) },
-          body: JSON.stringify({
-            snippet: { title: p.meta.title, description: p.meta.description, tags: p.meta.tags, categoryId: "23", defaultLanguage: "id" },
-            status: { privacyStatus: p.meta.privacy, selfDeclaredMadeForKids: false },
-          }),
+          body: JSON.stringify(body),
         },
         opts,
       );
       const location = start.headers.get("location");
       if (!start.ok || !location) return { status: "failed", step: {}, error: `YouTube refused the upload (${start.status}): ${(await start.text().catch(() => "")).slice(0, 300)}` };
       // saved before any byte goes up: a crash or retry resumes this session instead of posting a second video
-      return { status: "uploading", step: { uploadUrl: location }, retryInSec: 1 };
+      return { status: "uploading", step: { uploadUrl: location, meta: metaLine }, retryInSec: 1, note: metaLine };
     }
     const state = await sessionState(p.step.uploadUrl);
     if (typeof state === "object" && state.id) return published(state, p.step); // finished earlier: never upload twice
