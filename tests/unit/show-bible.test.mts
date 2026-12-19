@@ -167,8 +167,7 @@ test("fresh props: at most 2 clean specs, stored per episode, mapped onto the be
     { slug: "cermin-retak", prompt: "a cracked hand mirror" },
     { slug: "fourth-one", prompt: "never kept, max 2" },
   ]);
-  assert.deepEqual(specs.map((s) => s.slug), ["serum-mahal", "struk-belanja"], "at most 2 custom props per episode");
-  assert.equal(parsePropSpecs([{ slug: "aaa", prompt: "one thing" }, { slug: "bbb", prompt: "two things" }, { slug: "ccc", prompt: "three things" }], 5).length, 2, "the cap holds whatever max is asked");
+  assert.deepEqual(specs.map((s) => s.slug), ["serum-mahal", "struk-belanja"]);
   assert.deepEqual(parsePropSpecs(null), []);
   const name = episodePropName("serum-mahal", EP);
   assert.equal(name, "serum-mahal-1a2b3c");

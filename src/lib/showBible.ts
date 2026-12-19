@@ -158,6 +158,7 @@ export const SHOW_SCHEMA = {
     propSpecs: {
       type: "ARRAY",
       description: "1-2 prop khusus episode ini (maksimal 2)",
+      maxItems: 2,
       items: {
         type: "OBJECT",
         properties: {
@@ -271,7 +272,7 @@ ARAHAN VISUAL (jangan ada yang kosong)
 - scene: pilih SATU latar ilustrasi yang paling nyambung dengan topik: ${SCENES.map((x) => `"${x}" (${SCENE_LABEL[x]})`).join(", ")}.
 - Setiap baris: pose, shot (solo-uco / solo-ocu untuk pembicara, closeup-punch untuk punchline, two-shot kalau keduanya bereaksi; maksimal 3 baris berurutan dengan shot sama), sfx (boleh kosong: efek suara dipasang otomatis, hanya stamp saat stat card takeover muncul dan pop saat prop baru muncul).
 - callout 2-4 kata HURUF BESAR (MAKSIMAL 4 kata, lebih dari itu = gagal) di setiap beat penekanan (hook, angka, punchline, CTA), minimal 5 baris.
-- propSpecs: 1-2 objek KHUSUS episode ini (MAKSIMAL 2) (mis. untuk skincare: botol serum mahal, struk belanja). Setiap prompt: satu objek tunggal, bahasa Inggris, gambar ikonik TANPA tulisan sama sekali: tanpa huruf, angka, logo, label, struk/kuitansi bertulisan, atau grafik berlabel (struk = kertas panjang dengan garis-garis kosong; grafik = batang tanpa angka). Angka dan teks hanya boleh di statCard dan callout. Pasang slug-nya di field prop pada baris yang membahas objek itu, termasuk baris inspecting (Ocu memeriksa objeknya). Baris thought hanya memakai prop kalau objek itu memang yang sedang dipikirkan tokoh di baris itu (mis. saldo ATM Uco, bukan kopi Ocu dari baris sebelumnya); kalau tidak, prop "none" dan gelembungnya menampilkan 2-4 kata.
+- propSpecs: 1-2 objek KHUSUS episode ini, MAKSIMAL 2 (mis. untuk skincare: botol serum mahal, struk belanja). Setiap prompt: satu objek tunggal, bahasa Inggris, gambar ikonik TANPA tulisan sama sekali: tanpa huruf, angka, logo, label, struk/kuitansi bertulisan, atau grafik berlabel (struk = kertas panjang dengan garis-garis kosong; grafik = batang tanpa angka). Angka dan teks hanya boleh di statCard dan callout. Pasang slug-nya di field prop pada baris yang membahas objek itu, termasuk baris inspecting (Ocu memeriksa objeknya). Baris thought hanya memakai prop kalau objek itu memang yang sedang dipikirkan tokoh di baris itu (mis. saldo ATM Uco, bukan kopi Ocu dari baris sebelumnya); kalau tidak, prop "none" dan gelembungnya menampilkan 2-4 kata.
 - Minimal 75% baris punya sesuatu di layar selain karakter: prop, callout, explainerCard atau statCard. Jangan ada dua baris berturut-turut yang kosong.
 ${p.viral && p.format !== "affiliate" ? `${viralPromptBlock(p.viral)}\n` : ""}${
     p.strict?.length
@@ -441,12 +442,11 @@ const kebab = (s: string) =>
     .slice(0, 30)
     .replace(/-+$/, "");
 
-/** At most this many custom props per episode: each one is an image-model call (the cost audit's 6.4 %). */
+/** Custom props per episode: each one is a gemini-nano-banana-2.1 image call, so at most 2 (PR cost hardening). */
 export const MAX_EPISODE_PROPS = 2;
 
-/** Gemini's propSpecs → at most 2 clean specs (kebab slugs, unique, a prompt each). Anything malformed is dropped. */
+/** Gemini's propSpecs → at most MAX_EPISODE_PROPS clean specs (kebab slugs, unique, a prompt each). Anything malformed is dropped. */
 export function parsePropSpecs(raw: unknown, max = MAX_EPISODE_PROPS): PropSpec[] {
-  max = Math.min(max, MAX_EPISODE_PROPS);
   const out: PropSpec[] = [];
   for (const r of Array.isArray(raw) ? raw : []) {
     const o = r as { slug?: unknown; prompt?: unknown };
@@ -462,25 +462,6 @@ export function parsePropSpecs(raw: unknown, max = MAX_EPISODE_PROPS): PropSpec[
 /** The stored prop name for an episode's spec slug: unique per episode, so two episodes never overwrite each other. */
 export function episodePropName(slug: string, episodeId: string): string {
   return `${kebab(slug).slice(0, 30)}-${episodeId.replace(/[^0-9a-f]/g, "").slice(0, 6)}`;
-}
-
-/**
- * Props an earlier run of the same slot already generated (status "done"), by spec slug: a retry or a regenerated
- * script that asks for the same slug reuses that stored image instead of paying for a new one.
- */
-export function reusableProps(previous: unknown): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const p of Array.isArray(previous) ? previous : []) {
-    const o = p as { slug?: unknown; name?: unknown; status?: unknown };
-    const slug = kebab(String(o?.slug ?? ""));
-    if (o?.status === "done" && slug && typeof o.name === "string" && o.name && !out.has(slug)) out.set(slug, o.name);
-  }
-  return out;
-}
-
-/** Each spec's stored prop name: a reusable one for an unchanged slug, else a fresh per-episode name. */
-export function propNamesFor(specs: PropSpec[], episodeId: string, reuse: Map<string, string> = new Map()): Record<string, string> {
-  return Object.fromEntries(specs.map((p) => [p.slug, reuse.get(p.slug) ?? episodePropName(p.slug, episodeId)]));
 }
 
 /** Remaps each line's prop from the spec slug to the stored name (lines naming no spec keep their tag). */

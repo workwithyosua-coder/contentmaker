@@ -1,22 +1,11 @@
-// PR #81: Gemini cost hardening (thinking caps, image-only props, the 2-prop cap and prop reuse, the usage line),
-// the 8 illustrated scene backdrops, bold Indonesian subtitles and the frame-1 hook, the #shorts title sanitizer,
+// PR #81 (on top of PR #82's Gemini cost caps, tested in gemini-cost-hardening.test.mts): the 8 illustrated scene backdrops, bold Indonesian subtitles and the frame-1 hook, the #shorts title sanitizer,
 // the wider Show Bible line ranges with the Pattern Analyst's 5-episode gate, and the 50-episode topic de-duplicator
 // with its 40+ topic bank.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import {
-  SCRIPT_THINKING_BUDGET,
-  THINKING,
-  imageRequestBody,
-  isThinkingConfigError,
-  textRequestBody,
-  thinkingChain,
-  usageOf,
-  usageTally,
-} from "../../src/lib/gemini-core.ts";
-import { FORMAT_SPEC, MAX_EPISODE_PROPS, PILLAR_SCENE, SHOW_SCHEMA, lineRange, parsePropSpecs, propNamesFor, reusableProps, sceneFor, sceneOfDirection, showBiblePrompt, showDirection, episodePropName } from "../../src/lib/showBible.ts";
+import { FORMAT_SPEC, PILLAR_SCENE, SHOW_SCHEMA, lineRange, sceneFor, sceneOfDirection, showBiblePrompt, showDirection } from "../../src/lib/showBible.ts";
 import { SCENES, SCENE_BLUR_PX, SCENE_SCALE, SCENE_SCRIM, asScene, sceneFileIn, sceneScaleAt } from "../../video/src/scenes.ts";
 import { parseDirection } from "../../video/src/direction.ts";
 import { buildBeats, subtitleOf } from "../../video/src/beats.ts";
@@ -37,89 +26,6 @@ import type { EpisodeLine } from "../../video/src/types.ts";
 import { ROOT } from "./importGraph.mts";
 
 const read = (f: string) => fs.readFileSync(path.join(ROOT, f), "utf8");
-
-// ------------------------------------------------------------------ 1. Gemini cost hardening
-test("thinking caps: utility calls at the floor gemini-3.8-flash accepts, Show Bible scripts at a bounded 1024 budget, props minimal", () => {
-  assert.deepEqual(THINKING.utility, { thinkingLevel: "low", includeThoughts: false }, "gemini-3.8-flash refuses minimal / 0, so low is the floor");
-  assert.equal(SCRIPT_THINKING_BUDGET, 1024);
-  assert.ok(SCRIPT_THINKING_BUDGET >= 512 && SCRIPT_THINKING_BUDGET <= 1024);
-  assert.deepEqual(THINKING.script, { thinkingBudget: 1024, includeThoughts: false });
-  assert.deepEqual(THINKING.image, { thinkingLevel: "minimal", includeThoughts: false });
-  // a refused thinking setting steps down, never up: own → low → none
-  assert.deepEqual(thinkingChain("script"), [THINKING.script, THINKING.utility, null]);
-  assert.deepEqual(thinkingChain("utility"), [THINKING.utility, null]);
-  assert.deepEqual(thinkingChain("image"), [THINKING.image, THINKING.utility, null]);
-  assert.equal(isThinkingConfigError(400, "INVALID_ARGUMENT: thinking level MINIMAL is not supported for this model"), true);
-  assert.equal(isThinkingConfigError(400, "INVALID_ARGUMENT: Budget 0 is invalid. This model only works in thinking mode."), true);
-  assert.equal(isThinkingConfigError(400, "INVALID_ARGUMENT: responseSchema is malformed"), false, "any other 400 goes to the normal error path");
-  assert.equal(isThinkingConfigError(429, "thinking quota"), false);
-  // the request body carries the cap inside generationConfig
-  const body = textRequestBody("p", { schema: { type: "OBJECT" }, temperature: 0.3, thinking: THINKING.utility });
-  assert.deepEqual(body.generationConfig, { temperature: 0.3, responseMimeType: "application/json", responseSchema: { type: "OBJECT" }, thinkingConfig: THINKING.utility });
-  assert.equal("thinkingConfig" in textRequestBody("p", { thinking: null }).generationConfig, false, "the last fallback sends none");
-});
-
-test("every gemini-3.8-flash call names its thinking cap: topic, script, QA audit, captions, Pattern Analyst, review distiller", () => {
-  const srv = read("src/lib/scheduler-server.ts");
-  assert.match(srv, /geminiText\(topicPrompt\([^)]*\)[^)]*\), \{ schema: SEED_SCHEMA, temperature: 0\.95, thinking: "utility" \}\)/, "topic suggester");
-  assert.match(srv, /showSchema\(paced\),[\s\S]{0,140}\{ temperature, thinking: "script", onUsage: usage\.add \}/, "Show Bible script (with its viral brief)");
-  assert.match(srv, /auditPrompt\(lines, r\), AUDIT_SCHEMA, \{ temperature: 0\.1, thinking: "utility", onUsage: usage\.add \}/, "Pre-Render QA JSON checker");
-  assert.match(read("src/lib/publish/gemini-captions.ts"), /CAPTION_PACK_SCHEMA, \{ temperature: 0\.7, thinking: "utility", onUsage \}/, "4-platform caption pack");
-  const ins = read("src/lib/insights/server.ts");
-  assert.match(ins, /INSIGHT_SCHEMA, \{ temperature: 0\.3, thinking: "utility" \}/, "Pattern Analyst");
-  assert.match(ins, /RULE_SCHEMA, \{ temperature: 0\.3, thinking: "utility" \}/, "review distiller");
-  // the text client defaults to the floor and walks the chain on a thinking 400
-  const txt = read("src/lib/gemini-text.ts");
-  assert.match(txt, /const thinkings = thinkingChain\(opts\.thinking \?\? "utility"\);/);
-  assert.match(txt, /if \(isThinkingConfigError\(res\.status, detail\) && t < thinkings\.length - 1\) continue;/);
-  assert.match(txt, /filter\(\(p\) => !p\.thought\)/, "thought parts never end up in the answer");
-  // no Anthropic or ElevenLabs anywhere in what this PR touches
-  for (const f of ["src/lib/gemini-core.ts", "src/lib/gemini-text.ts", "src/lib/showBible.ts", "src/lib/topics.ts", "video/src/scenes.ts", "video/src/shared/SceneBackdrop.tsx"]) assert.doesNotMatch(read(f), /anthropic|elevenlabs/i, f);
-});
-
-test("prop images: IMAGE output only (no TEXT modality), minimal thinking, max 2 custom props, reused on retries", () => {
-  const body = imageRequestBody("a serum bottle");
-  assert.deepEqual(body.generationConfig.responseModalities, ["IMAGE"]);
-  assert.ok(!JSON.stringify(body).includes('"TEXT"'), "no TEXT output to pay for");
-  assert.deepEqual(body.generationConfig.thinkingConfig, THINKING.image);
-  assert.equal("thinkingConfig" in imageRequestBody("x", [], null).generationConfig, false);
-  // the cap
-  assert.equal(MAX_EPISODE_PROPS, 2);
-  const specs = parsePropSpecs([1, 2, 3, 4].map((i) => ({ slug: `prop-${"abc"[i % 3]}${i}`, prompt: `object number ${i}` })), 9);
-  assert.equal(specs.length, 2);
-  assert.match(String((SHOW_SCHEMA.properties.propSpecs as { description: string }).description), /maksimal 2/);
-  assert.match(showBiblePrompt({ format: "comedy_debate", label: "Comedy Debate", brief: "b", seed: "s" }), /propSpecs: 1-2 objek KHUSUS episode ini \(MAKSIMAL 2\)/);
-  // reuse: an unchanged slug keeps the image an earlier run made; failed / pending ones are generated again
-  const prev = [
-    { slug: "serum-mahal", name: "serum-mahal-aaaaaa", status: "done" },
-    { slug: "struk-belanja", name: "struk-belanja-aaaaaa", status: "failed" },
-    { slug: "kalkulator", name: "kalkulator-aaaaaa", status: "pending" },
-  ];
-  const reuse = reusableProps(prev);
-  assert.deepEqual([...reuse], [["serum-mahal", "serum-mahal-aaaaaa"]]);
-  const names = propNamesFor([{ slug: "serum-mahal", prompt: "x" }, { slug: "struk-belanja", prompt: "y" }], "bbbbbb00-0000-0000-0000-000000000000", reuse);
-  assert.deepEqual(names, { "serum-mahal": "serum-mahal-aaaaaa", "struk-belanja": episodePropName("struk-belanja", "bbbbbb00-0000-0000-0000-000000000000") });
-  assert.deepEqual(reusableProps(null).size, 0);
-  // the scheduler wires it: names from the reuse map, reused props start done, Regenerate keeps the done ones
-  const srv = read("src/lib/scheduler-server.ts");
-  assert.match(srv, /const names = propNamesFor\(props, episodeId, reuse\);/);
-  assert.match(srv, /status: reusedNames\.has\(name\) \? "done" : "pending"/);
-  assert.match(srv, /jsonb_build_object\('reuseProps', COALESCE\(\(SELECT jsonb_agg\(p\) FROM jsonb_array_elements\(handoff->'props'\) p WHERE p->>'status' = 'done'\), '\[\]'::jsonb\)\)/);
-  // propPlan only hands the worker pending props, so a reused (done) one is never sent to the image model
-  assert.match(srv, /props: props\.filter\(\(p\) => p\.status === "pending"\)/);
-});
-
-test("usage: token counts from usageMetadata, one concise line in the slot run log (input / output / thinking + props)", () => {
-  assert.deepEqual(usageOf("gemini-3.8-flash", { promptTokenCount: 1200, candidatesTokenCount: 800, thoughtsTokenCount: 512 }), { model: "gemini-3.8-flash", input: 1200, output: 800, thinking: 512 });
-  assert.deepEqual(usageOf("m", null), { model: "m", input: 0, output: 0, thinking: 0 });
-  const t = usageTally();
-  t.add(usageOf("m", { promptTokenCount: 1000, candidatesTokenCount: 500, thoughtsTokenCount: 300 }));
-  t.add(usageOf("m", { promptTokenCount: 200, candidatesTokenCount: 100 }));
-  assert.equal(t.line({ made: 1, reused: 1 }), "Gemini usage: 2 text call(s), 1200 input / 600 output / 300 thinking tokens; props: 1 to generate, 1 reused");
-  const srv = read("src/lib/scheduler-server.ts");
-  assert.match(srv, /qa\.push\(usage\.line\(\{ made: freshProps\.length - reusedCount, reused: reusedCount \}\)\);/);
-  assert.match(srv, /tokens \$\{img\.usage\.input\} input \/ \$\{img\.usage\.output\} output \/ \$\{img\.usage\.thinking\} thinking/, "each prop image logs its tokens too");
-});
 
 // ------------------------------------------------------------------ 2. the 8 illustrated scene backdrops
 test("scene: the 8-slug enum in the schema, parsed tolerantly, with the deterministic pillar fallback", () => {

@@ -117,39 +117,21 @@ export function parseSeeds(text: string, max: number): string[] {
     .slice(0, max);
 }
 
-// ------------------------------------------------------------------ cost hardening: thinking caps and usage
-// The 15-day billing audit (December 2026): gemini-3.8-flash text OUTPUT was 49.5 % of the bill, almost all of it
-// unbounded thinking tokens on calls that only fill a JSON schema, and the image model 6.4 % on text output nobody
-// reads. So every call names how much it may think:
-//   utility  topic seeds, the QA audit, the caption pack, the Pattern Analyst, the review distiller: the lowest
-//            setting gemini-3.8-flash accepts. It refuses thinkingLevel "minimal" and a 0 budget (it can't turn
-//            thinking off), so "low" is the floor.
-//   script   the Show Bible script (with its viral brief): a hard budget of 1024 thinking tokens, enough to keep the
-//            beats sharp, never a runaway.
-//   image    the prop image: IMAGE output only (no TEXT part to pay for) and "minimal" thinking.
-// A model that refuses a thinking setting (400 naming thinking) is asked again with the next one down the list, ending
-// with no thinkingConfig at all, so a model change never breaks a slot.
+// ------------------------------------------------------------------ cost hardening: thinking caps and token usage
+// The Dec 4-18 billing audit: gemini-3.8-flash text OUTPUT was 49.5 % of the bill (unbounded thinking tokens on calls
+// that only fill a JSON schema) and the image model's text output another 6.4 %. So every call sends an explicit
+// thinkingLevel (Gemini 3+: thinkingBudget is deprecated and never sent; sending both is a 400):
+//   utility  topic seeds, the Pre-Render QA audit, the caption pack, the Director's Review distiller, the Pattern
+//            Analyst: LOW (gemini-3.8-flash supports LOW / MEDIUM / HIGH; MEDIUM is its default)
+//   script   the Show Bible script with its viral brief, and its single QA rewrite: LOW as well
+//   image    the prop image (gemini-nano-banana-2.1, default MEDIUM): MINIMAL, no thought parts, IMAGE output only
 export type ThinkingKind = "utility" | "script" | "image";
-export type ThinkingConfig = { thinkingBudget?: number; thinkingLevel?: "minimal" | "low" | "medium" | "high"; includeThoughts?: boolean };
-/** The bounded thinking budget for Show Bible scripts (512-1024 keeps the script sharp without runaway reasoning). */
-export const SCRIPT_THINKING_BUDGET = 1024;
+export type ThinkingConfig = { thinkingLevel: "MINIMAL" | "LOW" | "MEDIUM" | "HIGH"; includeThoughts?: boolean };
 export const THINKING: Record<ThinkingKind, ThinkingConfig> = {
-  utility: { thinkingLevel: "low", includeThoughts: false },
-  script: { thinkingBudget: SCRIPT_THINKING_BUDGET, includeThoughts: false },
-  image: { thinkingLevel: "minimal", includeThoughts: false },
+  utility: { thinkingLevel: "LOW" },
+  script: { thinkingLevel: "LOW" },
+  image: { thinkingLevel: "MINIMAL", includeThoughts: false },
 };
-
-/** The thinking settings to try in order for a call (its own, then "low", then none): never an unbounded default first. */
-export function thinkingChain(kind: ThinkingKind): (ThinkingConfig | null)[] {
-  const own = THINKING[kind];
-  const low = THINKING.utility;
-  return own.thinkingLevel === low.thinkingLevel && own.thinkingBudget === undefined ? [own, null] : [own, low, null];
-}
-
-/** Gemini refused the thinkingConfig itself (an unsupported level or budget), not the prompt, key or quota. */
-export function isThinkingConfigError(status: number, detail: string): boolean {
-  return status === 400 && /thinking/i.test(detail);
-}
 
 /** The text model's generateContent body: the prompt, the temperature, JSON mode with a schema, and the thinking cap. */
 export function textRequestBody(prompt: string, opts: { schema?: Record<string, unknown>; temperature?: number; thinking?: ThinkingConfig | null } = {}) {
@@ -163,31 +145,30 @@ export function textRequestBody(prompt: string, opts: { schema?: Record<string, 
   };
 }
 
-/** One call's token counts (usageMetadata): what goes in the slot run log and the spend audit. */
-export type GeminiUsage = { model: string; input: number; output: number; thinking: number };
-type UsageMetadata = { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
+/** One call's token counts from usageMetadata (thoughtsTokenCount is often absent: then 0). */
+export type GeminiUsage = { model: string; input: number; output: number; thoughts: number };
+export type UsageMetadata = { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
 export function usageOf(model: string, u: UsageMetadata | null | undefined): GeminiUsage {
-  const n = (v: unknown) => (Number.isFinite(Number(v)) ? Math.max(0, Math.round(Number(v))) : 0);
-  return { model, input: n(u?.promptTokenCount), output: n(u?.candidatesTokenCount), thinking: n(u?.thoughtsTokenCount) };
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0);
+  return { model, input: n(u?.promptTokenCount), output: n(u?.candidatesTokenCount), thoughts: n(u?.thoughtsTokenCount) };
 }
 
-/** A running total of a slot's Gemini calls, and its one-line summary for the run log. */
+/** A slot's running total of Gemini text calls, and its one-line cost summary for the run log. */
 export function usageTally() {
   const calls: GeminiUsage[] = [];
   return {
-    add: (u: GeminiUsage) => void calls.push(u),
     calls,
-    line(props?: { made: number; reused: number }): string {
-      const sum = (k: "input" | "output" | "thinking") => calls.reduce((a, c) => a + c[k], 0);
-      const p = props ? `; props: ${props.made} to generate, ${props.reused} reused` : "";
-      return `Gemini usage: ${calls.length} text call(s), ${sum("input")} input / ${sum("output")} output / ${sum("thinking")} thinking tokens${p}`;
+    add: (u: GeminiUsage) => void calls.push(u),
+    line(props?: { generated: number; reused: number }): string {
+      const sum = (k: "input" | "output" | "thoughts") => calls.reduce((a, c) => a + c[k], 0);
+      return `Gemini usage: ${calls.length} Flash call(s), ${sum("input")} input / ${sum("output")} output / ${sum("thoughts")} thoughts tokens${props ? `; props generated: ${props.generated}, reused: ${props.reused}` : ""}`;
     },
   };
 }
 
 /**
  * The image model's generateContent body: the style reference images first (inline base64), then the prompt;
- * IMAGE output only (no TEXT modality: a text part is billed and thrown away), 1K, square, minimal thinking.
+ * IMAGE output only (a TEXT part is billed and thrown away), 1K, square, and MINIMAL thinking (overrides the MEDIUM default).
  */
 export function imageRequestBody(prompt: string, refs: { mime: string; data: Uint8Array }[] = [], thinking: ThinkingConfig | null = THINKING.image) {
   return {

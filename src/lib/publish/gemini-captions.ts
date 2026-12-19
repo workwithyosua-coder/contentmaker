@@ -16,7 +16,6 @@ import { CAPTION_PACK_SCHEMA, captionPackPrompt, mergeCaptionPack, viralPack, ty
 /** The caption pack for a script, and one run-log line saying where each part came from. */
 export async function writeCaptionPack(input: PackInput, lines: { speaker: string; text: string }[], onUsage?: (u: GeminiUsage) => void): Promise<{ captions: PlatformCaptions; log: string }> {
   try {
-    // a structured utility call: the lowest thinking setting (gemini-core.ts THINKING.utility)
     const raw = await geminiJson<Record<string, unknown>>(captionPackPrompt({ ...input, lines }), CAPTION_PACK_SCHEMA, { temperature: 0.7, thinking: "utility", onUsage });
     const { captions, fixes } = mergeCaptionPack(raw, input);
     return { captions, log: `Captions: Gemini 4-platform pack${fixes.length ? `; ${fixes.length} field(s) from the rules (${fixes.join("; ")})` : ", every field within its platform rule"}` };
