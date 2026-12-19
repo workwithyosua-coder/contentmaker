@@ -36,5 +36,14 @@
     "bubur-unmixed.png",
     "nasi-padang-blender.png"
   ],
-  "scenes": []
+  "scenes": [
+    "jalanan.jpeg",
+    "kantor.jpeg",
+    "klinik.jpeg",
+    "kos_ruang_tamu.jpeg",
+    "meja_keuangan.jpeg",
+    "minimarket.jpeg",
+    "redaksi_koran.jpeg",
+    "warkop.jpeg"
+  ]
 }
